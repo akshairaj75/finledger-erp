@@ -170,9 +170,18 @@ public class OpportunityServiceImpl implements OpportunityService {
         opp.setExpectedCloseDate(request.expectedCloseDate());
         opp.setOwnerUserId(request.ownerUserId() != null ? request.ownerUserId() : CurrentUser.getUserId());
 
-        // Validate customer requirement if initial stage is WON
-        if (stage.getStageType() == StageType.WON && opp.getCustomerId() == null) {
-            throw new BusinessException("CUSTOMER_REQUIRED_FOR_WON", "Moving opportunity to WON stage requires a linked customer.");
+        // Validate customer/lostReason requirements if initial stage is WON or LOST
+        if (stage.getStageType() == StageType.WON) {
+            if (opp.getCustomerId() == null) {
+                throw new BusinessException("CUSTOMER_REQUIRED_FOR_WON", "Moving opportunity to WON stage requires a linked customer.");
+            }
+            opp.setClosedAt(Instant.now());
+        } else if (stage.getStageType() == StageType.LOST) {
+            if (request.lostReason() == null || request.lostReason().isBlank()) {
+                throw new BusinessException("LOST_REASON_REQUIRED", "Moving opportunity to LOST stage requires a lost reason.");
+            }
+            opp.setLostReason(request.lostReason().trim());
+            opp.setClosedAt(Instant.now());
         }
 
         Opportunity saved = opportunityRepository.save(opp);
@@ -199,7 +208,10 @@ public class OpportunityServiceImpl implements OpportunityService {
         if (request.ownerUserId() != null) opp.setOwnerUserId(request.ownerUserId());
 
         if (request.stageId() != null && !request.stageId().equals(opp.getStageId())) {
-            updateStageInternal(opp, request.stageId(), null, companyId);
+            String reason = request.lostReason() != null ? request.lostReason() : opp.getLostReason();
+            updateStageInternal(opp, request.stageId(), reason, companyId);
+        } else if (request.lostReason() != null && !request.lostReason().isBlank()) {
+            opp.setLostReason(request.lostReason().trim());
         }
 
         Opportunity saved = opportunityRepository.save(opp);

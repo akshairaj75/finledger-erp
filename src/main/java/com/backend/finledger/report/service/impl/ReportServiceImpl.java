@@ -4,6 +4,7 @@ import com.backend.finledger.attachment.service.FileStorageService;
 import com.backend.finledger.banking.entity.BankAccount;
 import com.backend.finledger.banking.repository.BankAccountRepository;
 import com.backend.finledger.common.BusinessException;
+import com.backend.finledger.common.ForbiddenException;
 import com.backend.finledger.company.entity.Company;
 import com.backend.finledger.company.repository.CompanyRepository;
 import com.backend.finledger.crm.entity.CrmPipelineStage;
@@ -37,6 +38,7 @@ import com.backend.finledger.ledger.repository.JournalLineRepository;
 import com.backend.finledger.purchases.dto.ApAgeingReportDto;
 import com.backend.finledger.purchases.entity.Bill;
 import com.backend.finledger.purchases.entity.BillDocType;
+import com.backend.finledger.purchases.entity.BillLine;
 import com.backend.finledger.purchases.repository.BillRepository;
 import com.backend.finledger.purchases.service.ApAgeingService;
 import com.backend.finledger.report.dto.*;
@@ -45,9 +47,13 @@ import com.backend.finledger.report.service.ReportService;
 import com.backend.finledger.sales.dto.ArAgeingReportDto;
 import com.backend.finledger.sales.entity.Invoice;
 import com.backend.finledger.sales.entity.InvoiceDocType;
+import com.backend.finledger.sales.entity.InvoiceLine;
 import com.backend.finledger.sales.repository.InvoiceRepository;
 import com.backend.finledger.sales.service.ArAgeingService;
 import com.backend.finledger.security.CurrentUser;
+import com.backend.finledger.tax.entity.TaxRate;
+import com.backend.finledger.tax.entity.TaxType;
+import com.backend.finledger.tax.repository.TaxRateRepository;
 import com.backend.finledger.user.entity.User;
 import com.backend.finledger.user.repository.UserRepository;
 import com.backend.finledger.report.excel.ReportExcelRenderer;
@@ -97,6 +103,9 @@ public class ReportServiceImpl implements ReportService {
     private final FileStorageService fileStorageService;
     private final CostCenterRepository costCenterRepository;
     private final UserRepository userRepository;
+
+    @Autowired(required = false)
+    private TaxRateRepository taxRateRepository;
 
     public ReportServiceImpl(
             AccountRepository accountRepository,
@@ -406,12 +415,19 @@ public class ReportServiceImpl implements ReportService {
             }
         }
 
-        // AR and AP Ageing totals
-        ArAgeingReportDto arReport = arAgeingService.getArAgeingReport(toDate);
-        BigDecimal accountsReceivable = arReport.grandTotal() != null ? arReport.grandTotal() : BigDecimal.ZERO;
+        // AR and AP Ageing totals (only invoke if current user has view permission for that subledger)
+        ArAgeingReportDto arReport = null;
+        BigDecimal accountsReceivable = BigDecimal.ZERO;
+        if (CurrentUser.hasAnyAuthority("REPORT_VIEW", "INVOICE_VIEW")) {
+            arReport = arAgeingService.getArAgeingReport(toDate);
+            accountsReceivable = arReport != null && arReport.grandTotal() != null ? arReport.grandTotal() : BigDecimal.ZERO;
+        }
 
-        ApAgeingReportDto apReport = apAgeingService.getApAgeingReport(toDate);
-        BigDecimal accountsPayable = apReport.grandTotal() != null ? apReport.grandTotal() : BigDecimal.ZERO;
+        BigDecimal accountsPayable = BigDecimal.ZERO;
+        if (CurrentUser.hasAnyAuthority("REPORT_VIEW", "BILL_VIEW")) {
+            ApAgeingReportDto apReport = apAgeingService.getApAgeingReport(toDate);
+            accountsPayable = apReport != null && apReport.grandTotal() != null ? apReport.grandTotal() : BigDecimal.ZERO;
+        }
 
         // Cash & Bank balances
         List<BankAccount> bankAccounts = bankAccountRepository.findByCompanyIdAndIsActiveTrue(companyId);
@@ -519,14 +535,16 @@ public class ReportServiceImpl implements ReportService {
         }
 
         // 4. Receivables ageing summary
-        AgeingSummaryDto receivablesAgeing = new AgeingSummaryDto(
-                arReport.totalCurrent() != null ? arReport.totalCurrent() : BigDecimal.ZERO,
-                arReport.total1To30() != null ? arReport.total1To30() : BigDecimal.ZERO,
-                arReport.total31To60() != null ? arReport.total31To60() : BigDecimal.ZERO,
-                arReport.total61To90() != null ? arReport.total61To90() : BigDecimal.ZERO,
-                arReport.totalOver90() != null ? arReport.totalOver90() : BigDecimal.ZERO,
-                arReport.grandTotal() != null ? arReport.grandTotal() : BigDecimal.ZERO
-        );
+        AgeingSummaryDto receivablesAgeing = arReport != null
+                ? new AgeingSummaryDto(
+                        arReport.totalCurrent() != null ? arReport.totalCurrent() : BigDecimal.ZERO,
+                        arReport.total1To30() != null ? arReport.total1To30() : BigDecimal.ZERO,
+                        arReport.total31To60() != null ? arReport.total31To60() : BigDecimal.ZERO,
+                        arReport.total61To90() != null ? arReport.total61To90() : BigDecimal.ZERO,
+                        arReport.totalOver90() != null ? arReport.totalOver90() : BigDecimal.ZERO,
+                        arReport.grandTotal() != null ? arReport.grandTotal() : BigDecimal.ZERO
+                )
+                : new AgeingSummaryDto(BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
 
         // 5. Recent transactions
         List<JournalEntry> recentEntries = journalEntryRepository.searchJournalEntries(
@@ -878,6 +896,10 @@ public class ReportServiceImpl implements ReportService {
 
         List<Invoice> invoices = invoiceRepository.findPostedInvoicesBetween(companyId, fromDate, toDate);
         List<Bill> bills = billRepository.findPostedBillsBetween(companyId, fromDate, toDate);
+        Map<Long, TaxRate> taxRateMap = taxRateRepository != null
+                ? taxRateRepository.findByCompanyId(companyId).stream()
+                        .collect(Collectors.toMap(TaxRate::getId, t -> t, (a, b) -> a))
+                : Map.of();
 
         BigDecimal stdSalesAmount = BigDecimal.ZERO;
         BigDecimal stdSalesVat = BigDecimal.ZERO;
@@ -887,27 +909,41 @@ public class ReportServiceImpl implements ReportService {
         for (Invoice inv : invoices) {
             BigDecimal rate = inv.getExchangeRate() != null && inv.getExchangeRate().compareTo(BigDecimal.ZERO) > 0
                     ? inv.getExchangeRate() : BigDecimal.ONE;
-            BigDecimal subtotal = (inv.getSubtotal() != null ? inv.getSubtotal() : BigDecimal.ZERO)
-                    .multiply(rate).setScale(2, RoundingMode.HALF_UP);
-            BigDecimal vat = (inv.getTaxTotal() != null ? inv.getTaxTotal() : BigDecimal.ZERO)
-                    .multiply(rate).setScale(2, RoundingMode.HALF_UP);
-
             boolean isCreditNote = inv.getDocType() == InvoiceDocType.CREDIT_NOTE;
-            boolean hasVat = vat.compareTo(BigDecimal.ZERO) > 0;
+            BigDecimal sign = isCreditNote ? BigDecimal.ONE.negate() : BigDecimal.ONE;
 
-            if (isCreditNote) {
-                if (hasVat) {
-                    stdSalesAmount = stdSalesAmount.subtract(subtotal);
-                    stdSalesVat = stdSalesVat.subtract(vat);
-                } else {
-                    zeroSalesAmount = zeroSalesAmount.subtract(subtotal);
+            if (inv.getLines() != null && !inv.getLines().isEmpty()) {
+                for (InvoiceLine line : inv.getLines()) {
+                    BigDecimal lineNet = (line.getLineTotal() != null ? line.getLineTotal() : BigDecimal.ZERO)
+                            .multiply(rate).setScale(2, RoundingMode.HALF_UP).multiply(sign);
+                    BigDecimal lineVat = (line.getTaxAmount() != null ? line.getTaxAmount() : BigDecimal.ZERO)
+                            .multiply(rate).setScale(2, RoundingMode.HALF_UP).multiply(sign);
+                    TaxRate tr = line.getTaxRateId() != null ? taxRateMap.get(line.getTaxRateId()) : null;
+                    TaxType taxType = tr != null ? tr.getTaxType() : null;
+
+                    if (taxType == TaxType.EXEMPT) {
+                        exemptSalesAmount = exemptSalesAmount.add(lineNet);
+                    } else if (taxType == TaxType.ZERO || (taxType == null && lineVat.compareTo(BigDecimal.ZERO) == 0)) {
+                        zeroSalesAmount = zeroSalesAmount.add(lineNet);
+                    } else if (taxType == TaxType.STANDARD || (taxType == null && lineVat.compareTo(BigDecimal.ZERO) != 0)) {
+                        stdSalesAmount = stdSalesAmount.add(lineNet);
+                        stdSalesVat = stdSalesVat.add(lineVat);
+                    }
+                    // OUT_OF_SCOPE lines are excluded from UAE VAT 201 taxable supplies
                 }
             } else {
-                if (hasVat) {
-                    stdSalesAmount = stdSalesAmount.add(subtotal);
+                BigDecimal grossSub = inv.getSubtotal() != null ? inv.getSubtotal() : BigDecimal.ZERO;
+                BigDecimal disc = inv.getDiscountTotal() != null ? inv.getDiscountTotal() : BigDecimal.ZERO;
+                BigDecimal netSub = grossSub.subtract(disc).max(BigDecimal.ZERO)
+                        .multiply(rate).setScale(2, RoundingMode.HALF_UP).multiply(sign);
+                BigDecimal vat = (inv.getTaxTotal() != null ? inv.getTaxTotal() : BigDecimal.ZERO)
+                        .multiply(rate).setScale(2, RoundingMode.HALF_UP).multiply(sign);
+
+                if (vat.compareTo(BigDecimal.ZERO) != 0) {
+                    stdSalesAmount = stdSalesAmount.add(netSub);
                     stdSalesVat = stdSalesVat.add(vat);
                 } else {
-                    zeroSalesAmount = zeroSalesAmount.add(subtotal);
+                    zeroSalesAmount = zeroSalesAmount.add(netSub);
                 }
             }
         }
@@ -918,19 +954,32 @@ public class ReportServiceImpl implements ReportService {
         for (Bill b : bills) {
             BigDecimal rate = b.getExchangeRate() != null && b.getExchangeRate().compareTo(BigDecimal.ZERO) > 0
                     ? b.getExchangeRate() : BigDecimal.ONE;
-            BigDecimal subtotal = (b.getSubtotal() != null ? b.getSubtotal() : BigDecimal.ZERO)
-                    .multiply(rate).setScale(2, RoundingMode.HALF_UP);
-            BigDecimal vat = (b.getTaxTotal() != null ? b.getTaxTotal() : BigDecimal.ZERO)
-                    .multiply(rate).setScale(2, RoundingMode.HALF_UP);
-
             boolean isDebitNote = b.getDocType() == BillDocType.DEBIT_NOTE;
+            BigDecimal sign = isDebitNote ? BigDecimal.ONE.negate() : BigDecimal.ONE;
 
-            if (isDebitNote) {
-                stdPurchasesAmount = stdPurchasesAmount.subtract(subtotal);
-                stdPurchasesVat = stdPurchasesVat.subtract(vat);
+            if (b.getLines() != null && !b.getLines().isEmpty()) {
+                for (BillLine line : b.getLines()) {
+                    BigDecimal lineNet = (line.getLineTotal() != null ? line.getLineTotal() : BigDecimal.ZERO)
+                            .multiply(rate).setScale(2, RoundingMode.HALF_UP).multiply(sign);
+                    BigDecimal lineVat = (line.getTaxAmount() != null ? line.getTaxAmount() : BigDecimal.ZERO)
+                            .multiply(rate).setScale(2, RoundingMode.HALF_UP).multiply(sign);
+                    TaxRate tr = line.getTaxRateId() != null ? taxRateMap.get(line.getTaxRateId()) : null;
+                    TaxType taxType = tr != null ? tr.getTaxType() : null;
+
+                    if (taxType == TaxType.STANDARD || (taxType == null && lineVat.compareTo(BigDecimal.ZERO) != 0)) {
+                        stdPurchasesAmount = stdPurchasesAmount.add(lineNet);
+                        stdPurchasesVat = stdPurchasesVat.add(lineVat);
+                    }
+                }
             } else {
-                stdPurchasesAmount = stdPurchasesAmount.add(subtotal);
-                stdPurchasesVat = stdPurchasesVat.add(vat);
+                BigDecimal subtotal = (b.getSubtotal() != null ? b.getSubtotal() : BigDecimal.ZERO)
+                        .multiply(rate).setScale(2, RoundingMode.HALF_UP).multiply(sign);
+                BigDecimal vat = (b.getTaxTotal() != null ? b.getTaxTotal() : BigDecimal.ZERO)
+                        .multiply(rate).setScale(2, RoundingMode.HALF_UP).multiply(sign);
+                if (vat.compareTo(BigDecimal.ZERO) != 0) {
+                    stdPurchasesAmount = stdPurchasesAmount.add(subtotal);
+                    stdPurchasesVat = stdPurchasesVat.add(vat);
+                }
             }
         }
 
@@ -947,13 +996,30 @@ public class ReportServiceImpl implements ReportService {
                 if (isPosted) {
                     BigDecimal rate = exp.getExchangeRate() != null && exp.getExchangeRate().compareTo(BigDecimal.ZERO) > 0
                             ? exp.getExchangeRate() : BigDecimal.ONE;
-                    BigDecimal subtotal = (exp.getSubtotal() != null ? exp.getSubtotal() : BigDecimal.ZERO)
-                            .multiply(rate).setScale(2, RoundingMode.HALF_UP);
-                    BigDecimal vat = (exp.getTaxTotal() != null ? exp.getTaxTotal() : BigDecimal.ZERO)
-                            .multiply(rate).setScale(2, RoundingMode.HALF_UP);
+                    if (exp.getLines() != null && !exp.getLines().isEmpty()) {
+                        for (ExpenseLine line : exp.getLines()) {
+                            BigDecimal lineNet = (line.getAmount() != null ? line.getAmount() : BigDecimal.ZERO)
+                                    .multiply(rate).setScale(2, RoundingMode.HALF_UP);
+                            BigDecimal lineVat = (line.getTaxAmount() != null ? line.getTaxAmount() : BigDecimal.ZERO)
+                                    .multiply(rate).setScale(2, RoundingMode.HALF_UP);
+                            TaxRate tr = line.getTaxRateId() != null ? taxRateMap.get(line.getTaxRateId()) : null;
+                            TaxType taxType = tr != null ? tr.getTaxType() : null;
 
-                    stdPurchasesAmount = stdPurchasesAmount.add(subtotal);
-                    stdPurchasesVat = stdPurchasesVat.add(vat);
+                            if (taxType == TaxType.STANDARD || (taxType == null && lineVat.compareTo(BigDecimal.ZERO) != 0)) {
+                                stdPurchasesAmount = stdPurchasesAmount.add(lineNet);
+                                stdPurchasesVat = stdPurchasesVat.add(lineVat);
+                            }
+                        }
+                    } else {
+                        BigDecimal subtotal = (exp.getSubtotal() != null ? exp.getSubtotal() : BigDecimal.ZERO)
+                                .multiply(rate).setScale(2, RoundingMode.HALF_UP);
+                        BigDecimal vat = (exp.getTaxTotal() != null ? exp.getTaxTotal() : BigDecimal.ZERO)
+                                .multiply(rate).setScale(2, RoundingMode.HALF_UP);
+                        if (vat.compareTo(BigDecimal.ZERO) != 0) {
+                            stdPurchasesAmount = stdPurchasesAmount.add(subtotal);
+                            stdPurchasesVat = stdPurchasesVat.add(vat);
+                        }
+                    }
                 }
             }
         }
@@ -1198,7 +1264,11 @@ public class ReportServiceImpl implements ReportService {
         String groupMode = groupBy != null ? groupBy.trim().toLowerCase(Locale.ROOT) : "category";
 
         List<Expense> expenses = expenseRepository.searchExpenses(
-                companyId, null, null, null, fromDate, toDate, PageRequest.of(0, 5000)).getContent();
+                companyId, null, null, null, fromDate, toDate, PageRequest.of(0, 5000)).getContent().stream()
+                .filter(e -> e.getStatus() == ExpenseStatus.APPROVED
+                        || e.getStatus() == ExpenseStatus.POSTED
+                        || e.getStatus() == ExpenseStatus.REIMBURSED)
+                .toList();
 
         // Metadata resolution maps
         Map<Long, String> categoryNameMap = expenseCategoryRepository != null
@@ -1370,13 +1440,31 @@ public class ReportServiceImpl implements ReportService {
 
     @Override
     @Transactional(readOnly = true)
-    @PreAuthorize("hasAuthority('REPORT_VIEW')")
+    @PreAuthorize("hasAnyAuthority('REPORT_VIEW','LEDGER_VIEW','INVOICE_VIEW','BILL_VIEW','ITEM_VIEW','CRM_VIEW_ALL','EXPENSE_APPROVE')")
     public byte[] exportReport(String type, String format, Map<String, String> params) {
+        assertExportAuthorization(type);
         Map<String, String> safeParams = params != null ? params : Map.of();
         if ("pdf".equalsIgnoreCase(format)) {
             return exportStructuredPdf(type, safeParams);
         }
         return exportStructuredExcel(type, safeParams);
+    }
+
+    private void assertExportAuthorization(String type) {
+        String normalized = type == null ? "" : type.trim().toLowerCase(Locale.ROOT);
+        boolean authorized = switch (normalized) {
+            case "profit-loss", "balance-sheet", "vat-return" -> CurrentUser.hasAnyAuthority("REPORT_VIEW");
+            case "general-ledger", "trial-balance" -> CurrentUser.hasAnyAuthority("REPORT_VIEW", "LEDGER_VIEW");
+            case "ar-ageing" -> CurrentUser.hasAnyAuthority("REPORT_VIEW", "INVOICE_VIEW");
+            case "ap-ageing" -> CurrentUser.hasAnyAuthority("REPORT_VIEW", "BILL_VIEW");
+            case "stock-valuation", "stock-movement" -> CurrentUser.hasAnyAuthority("REPORT_VIEW", "ITEM_VIEW");
+            case "pipeline-forecast" -> CurrentUser.hasAnyAuthority("REPORT_VIEW", "CRM_VIEW_ALL");
+            case "expense-analysis" -> CurrentUser.hasAnyAuthority("REPORT_VIEW", "EXPENSE_APPROVE");
+            default -> CurrentUser.hasAnyAuthority("REPORT_VIEW");
+        };
+        if (!authorized) {
+            throw new ForbiddenException("ACCESS_DENIED", "You do not have permission to export report: " + type);
+        }
     }
 
     private byte[] exportStructuredPdf(String type, Map<String, String> params) {

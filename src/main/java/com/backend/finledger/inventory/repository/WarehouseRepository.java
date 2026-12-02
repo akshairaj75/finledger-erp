@@ -12,6 +12,7 @@ public interface WarehouseRepository extends JpaRepository<Warehouse, Long> {
     Optional<Warehouse> findByCompanyIdAndId(Long companyId, Long id);
     Optional<Warehouse> findByCompanyIdAndCode(Long companyId, String code);
     Optional<Warehouse> findFirstByCompanyIdAndIsDefaultTrue(Long companyId);
+    Optional<Warehouse> findFirstByCompanyIdAndIsActiveTrueOrderByIdAsc(Long companyId);
     List<Warehouse> findByCompanyId(Long companyId);
     boolean existsByCompanyIdAndCode(Long companyId, String code);
 }

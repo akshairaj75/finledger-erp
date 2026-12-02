@@ -12,6 +12,7 @@ import com.backend.finledger.report.dto.*;
 import com.backend.finledger.sales.dto.ArAgeingCustomerDto;
 import com.backend.finledger.sales.dto.ArAgeingReportDto;
 import org.apache.poi.ss.usermodel.*;
+import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.xssf.usermodel.*;
 
 import java.awt.Color;
@@ -45,18 +46,18 @@ public final class ReportExcelRenderer {
             XSSFSheet sheet = wb.createSheet("Profit & Loss");
             ExcelStyles st = new ExcelStyles(wb);
 
-            renderTopHeader(sheet, st, company, "Statement of Profit or Loss", subtitle);
-
-            int rowIdx = 4;
             String[] headers = hasCompare
-                    ? new String[]{"Account Code", "Account Name", "Current Period (" + ccy + ")", "Comparative (" + ccy + ")", "% Change"}
-                    : new String[]{"Account Code", "Account Name", "Amount (" + ccy + ")"};
+                    ? new String[]{"Account Code", "Account", "Current Period (" + ccy + ")", "Comparative Period (" + ccy + ")", "% Change"}
+                    : new String[]{"Account Code", "Account", "Amount (" + ccy + ")"};
             HorizontalAlignment[] aligns = hasCompare
                     ? new HorizontalAlignment[]{HorizontalAlignment.LEFT, HorizontalAlignment.LEFT, HorizontalAlignment.RIGHT, HorizontalAlignment.RIGHT, HorizontalAlignment.RIGHT}
                     : new HorizontalAlignment[]{HorizontalAlignment.LEFT, HorizontalAlignment.LEFT, HorizontalAlignment.RIGHT};
-            renderTableHeaders(sheet, rowIdx++, st, headers, aligns);
 
             int numCols = headers.length;
+            renderTopHeader(sheet, st, company, "Statement of Profit or Loss", subtitle, numCols);
+
+            int rowIdx = 4;
+            renderTableHeaders(sheet, rowIdx++, st, headers, aligns);
 
             // Operating Revenue
             renderSectionHeader(sheet, rowIdx++, st, "OPERATING REVENUE", numCols);
@@ -70,15 +71,32 @@ public final class ReportExcelRenderer {
                 Cell cAmt = r.createCell(2);
                 cAmt.setCellValue(toDouble(l.amount()));
                 cAmt.setCellStyle(st.number);
+                if (hasCompare) {
+                    Cell cCmp = r.createCell(3);
+                    cCmp.setCellValue(toDouble(l.compareAmount()));
+                    cCmp.setCellStyle(st.number);
+                    Cell cPct = r.createCell(4);
+                    cPct.setCellFormula(pctChangeFormula(r.getRowNum(), 2, 3));
+                    cPct.setCellStyle(st.percent);
+                }
             }
             int revEnd = rowIdx - 1;
             Row rRevSub = sheet.createRow(rowIdx++);
             rRevSub.createCell(0).setCellValue("");
+            rRevSub.getCell(0).setCellStyle(st.subtotalLabel);
             rRevSub.createCell(1).setCellValue("Total Operating Revenue");
             rRevSub.getCell(1).setCellStyle(st.subtotalLabel);
             Cell cRevSub = rRevSub.createCell(2);
             cRevSub.setCellFormula(sumFormula(2, revStart, revEnd));
             cRevSub.setCellStyle(st.subtotalNumber);
+            if (hasCompare) {
+                Cell cRevCmp = rRevSub.createCell(3);
+                cRevCmp.setCellFormula(sumFormula(3, revStart, revEnd));
+                cRevCmp.setCellStyle(st.subtotalNumber);
+                Cell cRevPct = rRevSub.createCell(4);
+                cRevPct.setCellFormula(pctChangeFormula(rRevSub.getRowNum(), 2, 3));
+                cRevPct.setCellStyle(st.percentBold);
+            }
             int revSubRow = rowIdx - 1;
 
             // Cost of Goods Sold
@@ -93,25 +111,51 @@ public final class ReportExcelRenderer {
                 Cell cAmt = r.createCell(2);
                 cAmt.setCellValue(toDouble(l.amount()));
                 cAmt.setCellStyle(st.number);
+                if (hasCompare) {
+                    Cell cCmp = r.createCell(3);
+                    cCmp.setCellValue(toDouble(l.compareAmount()));
+                    cCmp.setCellStyle(st.number);
+                    Cell cPct = r.createCell(4);
+                    cPct.setCellFormula(pctChangeFormula(r.getRowNum(), 2, 3));
+                    cPct.setCellStyle(st.percent);
+                }
             }
             int cogsEnd = rowIdx - 1;
             Row rCogsSub = sheet.createRow(rowIdx++);
             rCogsSub.createCell(0).setCellValue("");
+            rCogsSub.getCell(0).setCellStyle(st.subtotalLabel);
             rCogsSub.createCell(1).setCellValue("Total Cost of Goods Sold");
             rCogsSub.getCell(1).setCellStyle(st.subtotalLabel);
             Cell cCogsSub = rCogsSub.createCell(2);
             cCogsSub.setCellFormula(sumFormula(2, cogsStart, cogsEnd));
             cCogsSub.setCellStyle(st.subtotalNumber);
+            if (hasCompare) {
+                Cell cCogsCmp = rCogsSub.createCell(3);
+                cCogsCmp.setCellFormula(sumFormula(3, cogsStart, cogsEnd));
+                cCogsCmp.setCellStyle(st.subtotalNumber);
+                Cell cCogsPct = rCogsSub.createCell(4);
+                cCogsPct.setCellFormula(pctChangeFormula(rCogsSub.getRowNum(), 2, 3));
+                cCogsPct.setCellStyle(st.percentBold);
+            }
             int cogsSubRow = rowIdx - 1;
 
             // Gross Profit
             Row rGp = sheet.createRow(rowIdx++);
             rGp.createCell(0).setCellValue("");
+            rGp.getCell(0).setCellStyle(st.majorLabel);
             rGp.createCell(1).setCellValue("Gross Profit");
             rGp.getCell(1).setCellStyle(st.majorLabel);
             Cell cGp = rGp.createCell(2);
             cGp.setCellFormula(cellRef(2, revSubRow) + "-" + cellRef(2, cogsSubRow));
             cGp.setCellStyle(st.majorNumber);
+            if (hasCompare) {
+                Cell cGpCmp = rGp.createCell(3);
+                cGpCmp.setCellFormula(cellRef(3, revSubRow) + "-" + cellRef(3, cogsSubRow));
+                cGpCmp.setCellStyle(st.majorNumber);
+                Cell cGpPct = rGp.createCell(4);
+                cGpPct.setCellFormula(pctChangeFormula(rGp.getRowNum(), 2, 3));
+                cGpPct.setCellStyle(st.percentBold);
+            }
             int gpRow = rowIdx - 1;
 
             // Operating Expenses
@@ -126,25 +170,51 @@ public final class ReportExcelRenderer {
                 Cell cAmt = r.createCell(2);
                 cAmt.setCellValue(toDouble(l.amount()));
                 cAmt.setCellStyle(st.number);
+                if (hasCompare) {
+                    Cell cCmp = r.createCell(3);
+                    cCmp.setCellValue(toDouble(l.compareAmount()));
+                    cCmp.setCellStyle(st.number);
+                    Cell cPct = r.createCell(4);
+                    cPct.setCellFormula(pctChangeFormula(r.getRowNum(), 2, 3));
+                    cPct.setCellStyle(st.percent);
+                }
             }
             int expEnd = rowIdx - 1;
             Row rExpSub = sheet.createRow(rowIdx++);
             rExpSub.createCell(0).setCellValue("");
+            rExpSub.getCell(0).setCellStyle(st.subtotalLabel);
             rExpSub.createCell(1).setCellValue("Total Operating Expenses");
             rExpSub.getCell(1).setCellStyle(st.subtotalLabel);
             Cell cExpSub = rExpSub.createCell(2);
             cExpSub.setCellFormula(sumFormula(2, expStart, expEnd));
             cExpSub.setCellStyle(st.subtotalNumber);
+            if (hasCompare) {
+                Cell cExpCmp = rExpSub.createCell(3);
+                cExpCmp.setCellFormula(sumFormula(3, expStart, expEnd));
+                cExpCmp.setCellStyle(st.subtotalNumber);
+                Cell cExpPct = rExpSub.createCell(4);
+                cExpPct.setCellFormula(pctChangeFormula(rExpSub.getRowNum(), 2, 3));
+                cExpPct.setCellStyle(st.percentBold);
+            }
             int expSubRow = rowIdx - 1;
 
             // Net Profit / (Loss)
             Row rNp = sheet.createRow(rowIdx++);
             rNp.createCell(0).setCellValue("");
+            rNp.getCell(0).setCellStyle(st.grandTotalLabel);
             rNp.createCell(1).setCellValue("NET PROFIT / (LOSS)");
             rNp.getCell(1).setCellStyle(st.grandTotalLabel);
             Cell cNp = rNp.createCell(2);
             cNp.setCellFormula(cellRef(2, gpRow) + "-" + cellRef(2, expSubRow));
             cNp.setCellStyle(st.grandTotalNumber);
+            if (hasCompare) {
+                Cell cNpCmp = rNp.createCell(3);
+                cNpCmp.setCellFormula(cellRef(3, gpRow) + "-" + cellRef(3, expSubRow));
+                cNpCmp.setCellStyle(st.grandTotalNumber);
+                Cell cNpPct = rNp.createCell(4);
+                cNpPct.setCellFormula(pctChangeFormula(rNp.getRowNum(), 2, 3));
+                cNpPct.setCellStyle(st.percentBold);
+            }
 
             finalizeSheet(sheet, numCols);
             wb.write(out);
@@ -164,7 +234,7 @@ public final class ReportExcelRenderer {
             XSSFSheet sheet = wb.createSheet("Balance Sheet");
             ExcelStyles st = new ExcelStyles(wb);
 
-            renderTopHeader(sheet, st, company, "Statement of Financial Position (Balance Sheet)", subtitle);
+            renderTopHeader(sheet, st, company, "Statement of Financial Position (Balance Sheet)", subtitle, 3);
 
             int rowIdx = 4;
             String[] headers = new String[]{"Account Code", "Account Name", "Balance (" + ccy + ")"};
@@ -189,6 +259,7 @@ public final class ReportExcelRenderer {
             int caEnd = rowIdx - 1;
             Row rCaSub = sheet.createRow(rowIdx++);
             rCaSub.createCell(0).setCellValue("");
+            rCaSub.getCell(0).setCellStyle(st.subtotalLabel);
             rCaSub.createCell(1).setCellValue("Total Current Assets");
             rCaSub.getCell(1).setCellStyle(st.subtotalLabel);
             Cell cCaSub = rCaSub.createCell(2);
@@ -212,6 +283,7 @@ public final class ReportExcelRenderer {
             int ncaEnd = rowIdx - 1;
             Row rNcaSub = sheet.createRow(rowIdx++);
             rNcaSub.createCell(0).setCellValue("");
+            rNcaSub.getCell(0).setCellStyle(st.subtotalLabel);
             rNcaSub.createCell(1).setCellValue("Total Non-Current Assets");
             rNcaSub.getCell(1).setCellStyle(st.subtotalLabel);
             Cell cNcaSub = rNcaSub.createCell(2);
@@ -222,6 +294,7 @@ public final class ReportExcelRenderer {
             // Total Assets
             Row rTa = sheet.createRow(rowIdx++);
             rTa.createCell(0).setCellValue("");
+            rTa.getCell(0).setCellStyle(st.majorLabel);
             rTa.createCell(1).setCellValue("TOTAL ASSETS");
             rTa.getCell(1).setCellStyle(st.majorLabel);
             Cell cTa = rTa.createCell(2);
@@ -244,6 +317,7 @@ public final class ReportExcelRenderer {
             int clEnd = rowIdx - 1;
             Row rClSub = sheet.createRow(rowIdx++);
             rClSub.createCell(0).setCellValue("");
+            rClSub.getCell(0).setCellStyle(st.subtotalLabel);
             rClSub.createCell(1).setCellValue("Total Current Liabilities");
             rClSub.getCell(1).setCellStyle(st.subtotalLabel);
             Cell cClSub = rClSub.createCell(2);
@@ -267,6 +341,7 @@ public final class ReportExcelRenderer {
             int nclEnd = rowIdx - 1;
             Row rNclSub = sheet.createRow(rowIdx++);
             rNclSub.createCell(0).setCellValue("");
+            rNclSub.getCell(0).setCellStyle(st.subtotalLabel);
             rNclSub.createCell(1).setCellValue("Total Non-Current Liabilities");
             rNclSub.getCell(1).setCellStyle(st.subtotalLabel);
             Cell cNclSub = rNclSub.createCell(2);
@@ -313,6 +388,7 @@ public final class ReportExcelRenderer {
             int eqEnd = rowIdx - 1;
             Row rEqSub = sheet.createRow(rowIdx++);
             rEqSub.createCell(0).setCellValue("");
+            rEqSub.getCell(0).setCellStyle(st.subtotalLabel);
             rEqSub.createCell(1).setCellValue("Total Equity");
             rEqSub.getCell(1).setCellStyle(st.subtotalLabel);
             Cell cEqSub = rEqSub.createCell(2);
@@ -323,6 +399,7 @@ public final class ReportExcelRenderer {
             // Total Liabilities & Equity
             Row rTle = sheet.createRow(rowIdx++);
             rTle.createCell(0).setCellValue("");
+            rTle.getCell(0).setCellStyle(st.grandTotalLabel);
             rTle.createCell(1).setCellValue("TOTAL LIABILITIES AND EQUITY");
             rTle.getCell(1).setCellStyle(st.grandTotalLabel);
             Cell cTle = rTle.createCell(2);
@@ -347,7 +424,7 @@ public final class ReportExcelRenderer {
             XSSFSheet sheet = wb.createSheet("Trial Balance");
             ExcelStyles st = new ExcelStyles(wb);
 
-            renderTopHeader(sheet, st, company, "Trial Balance", subtitle);
+            renderTopHeader(sheet, st, company, "Trial Balance", subtitle, 5);
 
             int rowIdx = 4;
             String[] headers = new String[]{"Account Code", "Account Name", "Type", "Debit (" + ccy + ")", "Credit (" + ccy + ")"};
@@ -376,6 +453,7 @@ public final class ReportExcelRenderer {
 
             Row rTot = sheet.createRow(rowIdx++);
             rTot.createCell(0).setCellValue("");
+            rTot.getCell(0).setCellStyle(st.grandTotalLabel);
             rTot.createCell(1).setCellValue("TOTAL");
             rTot.getCell(1).setCellStyle(st.grandTotalLabel);
             rTot.createCell(2).setCellValue("");
@@ -409,7 +487,7 @@ public final class ReportExcelRenderer {
             XSSFSheet sheet = wb.createSheet("General Ledger");
             ExcelStyles st = new ExcelStyles(wb);
 
-            renderTopHeader(sheet, st, company, "General Ledger Report", subtitle);
+            renderTopHeader(sheet, st, company, "General Ledger Report", subtitle, 7);
 
             int rowIdx = 4;
             String[] headers = new String[]{"Date", "Entry #", "Reference", "Description", "Debit (" + ccy + ")", "Credit (" + ccy + ")", "Running Balance (" + ccy + ")"};
@@ -417,6 +495,7 @@ public final class ReportExcelRenderer {
             renderTableHeaders(sheet, rowIdx++, st, headers, aligns);
 
             // Opening Balance Row
+            int openRow = rowIdx;
             Row rOpen = sheet.createRow(rowIdx++);
             rOpen.createCell(0).setCellValue(fmtDate(gl.fromDate()));
             rOpen.getCell(0).setCellStyle(st.date);
@@ -461,9 +540,10 @@ public final class ReportExcelRenderer {
             int endRow = rowIdx - 1;
 
             Row rTot = sheet.createRow(rowIdx++);
-            rTot.createCell(0).setCellValue("");
-            rTot.createCell(1).setCellValue("");
-            rTot.createCell(2).setCellValue("");
+            for (int col = 0; col <= 2; col++) {
+                rTot.createCell(col).setCellValue("");
+                rTot.getCell(col).setCellStyle(st.grandTotalLabel);
+            }
             rTot.createCell(3).setCellValue("TOTAL ACTIVITY & CLOSING BALANCE");
             rTot.getCell(3).setCellStyle(st.grandTotalLabel);
 
@@ -475,8 +555,13 @@ public final class ReportExcelRenderer {
             cCrTot.setCellFormula(sumFormula(5, startRow, endRow));
             cCrTot.setCellStyle(st.grandTotalNumber);
 
+            int totRow = rTot.getRowNum();
             Cell cCloseBal = rTot.createCell(6);
-            cCloseBal.setCellValue(toDouble(gl.closingBalance()));
+            if (gl.normalBalance() != null && "CREDIT".equalsIgnoreCase(gl.normalBalance().name())) {
+                cCloseBal.setCellFormula(cellRef(6, openRow) + "+" + cellRef(5, totRow) + "-" + cellRef(4, totRow));
+            } else {
+                cCloseBal.setCellFormula(cellRef(6, openRow) + "+" + cellRef(4, totRow) + "-" + cellRef(5, totRow));
+            }
             cCloseBal.setCellStyle(st.grandTotalNumber);
 
             finalizeSheet(sheet, 7);
@@ -497,7 +582,7 @@ public final class ReportExcelRenderer {
             XSSFSheet sheet = wb.createSheet("AR Ageing");
             ExcelStyles st = new ExcelStyles(wb);
 
-            renderTopHeader(sheet, st, company, "Accounts Receivable Ageing", subtitle);
+            renderTopHeader(sheet, st, company, "Accounts Receivable Ageing", subtitle, 8);
 
             int rowIdx = 4;
             String[] headers = new String[]{"Customer Code", "Customer Name", "Current (" + ccy + ")", "1-30 Days (" + ccy + ")", "31-60 Days (" + ccy + ")", "61-90 Days (" + ccy + ")", ">90 Days (" + ccy + ")", "Total Due (" + ccy + ")"};
@@ -522,13 +607,14 @@ public final class ReportExcelRenderer {
                 r.getCell(5).setCellStyle(st.number);
                 r.createCell(6).setCellValue(toDouble(c.daysOver90()));
                 r.getCell(6).setCellStyle(st.number);
-                r.createCell(7).setCellValue(toDouble(c.totalOutstanding()));
+                r.createCell(7).setCellFormula(rowSumFormula(r.getRowNum(), 2, 6));
                 r.getCell(7).setCellStyle(st.numberBold);
             }
             int endRow = rowIdx - 1;
 
             Row rTot = sheet.createRow(rowIdx++);
             rTot.createCell(0).setCellValue("");
+            rTot.getCell(0).setCellStyle(st.grandTotalLabel);
             rTot.createCell(1).setCellValue("TOTAL RECEIVABLES");
             rTot.getCell(1).setCellStyle(st.grandTotalLabel);
 
@@ -556,7 +642,7 @@ public final class ReportExcelRenderer {
             XSSFSheet sheet = wb.createSheet("AP Ageing");
             ExcelStyles st = new ExcelStyles(wb);
 
-            renderTopHeader(sheet, st, company, "Accounts Payable Ageing", subtitle);
+            renderTopHeader(sheet, st, company, "Accounts Payable Ageing", subtitle, 8);
 
             int rowIdx = 4;
             String[] headers = new String[]{"Vendor Code", "Vendor Name", "Current (" + ccy + ")", "1-30 Days (" + ccy + ")", "31-60 Days (" + ccy + ")", "61-90 Days (" + ccy + ")", ">90 Days (" + ccy + ")", "Total Due (" + ccy + ")"};
@@ -581,13 +667,14 @@ public final class ReportExcelRenderer {
                 r.getCell(5).setCellStyle(st.number);
                 r.createCell(6).setCellValue(toDouble(v.daysOver90()));
                 r.getCell(6).setCellStyle(st.number);
-                r.createCell(7).setCellValue(toDouble(v.totalOutstanding()));
+                r.createCell(7).setCellFormula(rowSumFormula(r.getRowNum(), 2, 6));
                 r.getCell(7).setCellStyle(st.numberBold);
             }
             int endRow = rowIdx - 1;
 
             Row rTot = sheet.createRow(rowIdx++);
             rTot.createCell(0).setCellValue("");
+            rTot.getCell(0).setCellStyle(st.grandTotalLabel);
             rTot.createCell(1).setCellValue("TOTAL PAYABLES");
             rTot.getCell(1).setCellStyle(st.grandTotalLabel);
 
@@ -615,7 +702,7 @@ public final class ReportExcelRenderer {
             XSSFSheet sheet = wb.createSheet("VAT Return");
             ExcelStyles st = new ExcelStyles(wb);
 
-            renderTopHeader(sheet, st, company, "VAT 201 Return (FTA UAE)", subtitle);
+            renderTopHeader(sheet, st, company, "VAT 201 Return (FTA UAE)", subtitle, 4);
 
             int rowIdx = 4;
             String[] headers = new String[]{"Box #", "Description", "Taxable Amount (" + ccy + ")", "VAT Amount (" + ccy + ")"};
@@ -636,6 +723,7 @@ public final class ReportExcelRenderer {
             int outEnd = rowIdx - 1;
             Row rOutSub = sheet.createRow(rowIdx++);
             rOutSub.createCell(0).setCellValue("");
+            rOutSub.getCell(0).setCellStyle(st.subtotalLabel);
             rOutSub.createCell(1).setCellValue("Total Output VAT Due");
             rOutSub.getCell(1).setCellStyle(st.subtotalLabel);
             rOutSub.createCell(2).setCellValue("");
@@ -653,6 +741,7 @@ public final class ReportExcelRenderer {
 
             Row rInSub = sheet.createRow(rowIdx++);
             rInSub.createCell(0).setCellValue("");
+            rInSub.getCell(0).setCellStyle(st.subtotalLabel);
             rInSub.createCell(1).setCellValue("Total Recoverable Input VAT");
             rInSub.getCell(1).setCellStyle(st.subtotalLabel);
             rInSub.createCell(2).setCellValue("");
@@ -706,7 +795,7 @@ public final class ReportExcelRenderer {
             XSSFSheet sheet = wb.createSheet("Stock Valuation");
             ExcelStyles st = new ExcelStyles(wb);
 
-            renderTopHeader(sheet, st, company, "Inventory Stock Valuation", subtitle);
+            renderTopHeader(sheet, st, company, "Inventory Stock Valuation", subtitle, 7);
 
             int rowIdx = 4;
             String[] headers = new String[]{"SKU", "Item Name", "Category", "Warehouse", "Qty On Hand", "Avg Cost (" + ccy + ")", "Total Valuation (" + ccy + ")"};
@@ -741,6 +830,7 @@ public final class ReportExcelRenderer {
 
             Row rTot = sheet.createRow(rowIdx++);
             rTot.createCell(0).setCellValue("");
+            rTot.getCell(0).setCellStyle(st.grandTotalLabel);
             rTot.createCell(1).setCellValue("GRAND TOTAL INVENTORY VALUATION");
             rTot.getCell(1).setCellStyle(st.grandTotalLabel);
             for (int col = 2; col <= 5; col++) {
@@ -770,7 +860,7 @@ public final class ReportExcelRenderer {
             XSSFSheet sheet = wb.createSheet("Stock Movement");
             ExcelStyles st = new ExcelStyles(wb);
 
-            renderTopHeader(sheet, st, company, "Stock Movement Ledger", subtitle);
+            renderTopHeader(sheet, st, company, "Stock Movement Ledger", subtitle, 8);
 
             int rowIdx = 4;
             String[] headers = new String[]{"Date", "Movement Type", "Reference", "Warehouse", "Qty In", "Qty Out", "Running Balance", "Unit Cost (" + ccy + ")"};
@@ -778,6 +868,7 @@ public final class ReportExcelRenderer {
             renderTableHeaders(sheet, rowIdx++, st, headers, aligns);
 
             // Opening Stock Row
+            int openRow = rowIdx;
             Row rOpen = sheet.createRow(rowIdx++);
             rOpen.createCell(0).setCellValue(fmtDate(sm.fromDate()));
             rOpen.getCell(0).setCellStyle(st.date);
@@ -825,8 +916,12 @@ public final class ReportExcelRenderer {
                 cCost.setCellStyle(st.number);
             }
 
+            int startRow = openRow + 1;
+            int endRow = rowIdx - 1;
+
             Row rClose = sheet.createRow(rowIdx++);
             rClose.createCell(0).setCellValue("");
+            rClose.getCell(0).setCellStyle(st.grandTotalLabel);
             rClose.createCell(1).setCellValue("CLOSING STOCK QUANTITY");
             rClose.getCell(1).setCellStyle(st.grandTotalLabel);
             for (int col = 2; col <= 5; col++) {
@@ -834,7 +929,7 @@ public final class ReportExcelRenderer {
                 rClose.getCell(col).setCellStyle(st.grandTotalLabel);
             }
             Cell cClose = rClose.createCell(6);
-            cClose.setCellValue(toDouble(sm.closingQty()));
+            cClose.setCellFormula(cellRef(6, openRow) + "+" + sumFormula(4, startRow, endRow) + "-" + sumFormula(5, startRow, endRow));
             cClose.setCellStyle(st.grandTotalNumber);
             rClose.createCell(7).setCellValue("");
             rClose.getCell(7).setCellStyle(st.grandTotalLabel);
@@ -857,7 +952,7 @@ public final class ReportExcelRenderer {
             XSSFSheet sheet = wb.createSheet("Pipeline Forecast");
             ExcelStyles st = new ExcelStyles(wb);
 
-            renderTopHeader(sheet, st, company, "CRM Sales Pipeline Forecast", subtitle);
+            renderTopHeader(sheet, st, company, "CRM Sales Pipeline Forecast", subtitle, 5);
 
             int rowIdx = 4;
             String[] headers = new String[]{"Stage", "Deals", "Probability", "Total Value (" + ccy + ")", "Weighted Forecast (" + ccy + ")"};
@@ -926,7 +1021,7 @@ public final class ReportExcelRenderer {
             XSSFSheet sheet = wb.createSheet("Expense Analysis");
             ExcelStyles st = new ExcelStyles(wb);
 
-            renderTopHeader(sheet, st, company, "Operational Expense Analysis", subtitle);
+            renderTopHeader(sheet, st, company, "Operational Expense Analysis", subtitle, 5);
 
             int rowIdx = 4;
             String[] headers = new String[]{"Category / Entity", "Claims", "Reimbursable (" + ccy + ")", "Total Amount (" + ccy + ")", "% of Total"};
@@ -988,6 +1083,10 @@ public final class ReportExcelRenderer {
     // ─── Helpers & Style Factory ────────────────────────────────────────────
 
     private static void renderTopHeader(Sheet sheet, ExcelStyles st, Company company, String reportTitle, String subtitle) {
+        renderTopHeader(sheet, st, company, reportTitle, subtitle, 1);
+    }
+
+    private static void renderTopHeader(Sheet sheet, ExcelStyles st, Company company, String reportTitle, String subtitle, int numCols) {
         String companyName = company != null && company.getLegalName() != null ? company.getLegalName() : "FinLedger ERP";
         Row r0 = sheet.createRow(0);
         Cell c0 = r0.createCell(0);
@@ -1003,6 +1102,12 @@ public final class ReportExcelRenderer {
         Cell c2 = r2.createCell(0);
         c2.setCellValue(subtitle);
         c2.setCellStyle(st.subtitle);
+
+        if (numCols > 1) {
+            sheet.addMergedRegion(new CellRangeAddress(0, 0, 0, numCols - 1));
+            sheet.addMergedRegion(new CellRangeAddress(1, 1, 0, numCols - 1));
+            sheet.addMergedRegion(new CellRangeAddress(2, 2, 0, numCols - 1));
+        }
 
         sheet.createRow(3); // Blank line 4
     }
@@ -1053,6 +1158,17 @@ public final class ReportExcelRenderer {
             col = (col / 26) - 1;
         }
         return sb.toString();
+    }
+
+    private static String rowSumFormula(int rowIndex, int startCol, int endCol) {
+        if (startCol > endCol) return "0";
+        return "SUM(" + cellRef(startCol, rowIndex) + ":" + cellRef(endCol, rowIndex) + ")";
+    }
+
+    private static String pctChangeFormula(int rowIndex, int currCol, int cmpCol) {
+        String curr = cellRef(currCol, rowIndex);
+        String cmp = cellRef(cmpCol, rowIndex);
+        return "IF(" + cmp + "=0,0,(" + curr + "-" + cmp + ")/ABS(" + cmp + "))";
     }
 
     private static String cellRef(int colIndex, int rowIndex) {

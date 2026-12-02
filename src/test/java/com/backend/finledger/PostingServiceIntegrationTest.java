@@ -205,7 +205,7 @@ class PostingServiceIntegrationTest extends BaseIntegrationTest {
         assertEquals(new BigDecimal("750.00"), reversal.totalCredit());
 
         JournalEntry reloadedOriginal = journalEntryRepository.findById(originalId).orElseThrow();
-        assertEquals(JournalStatus.VOID, reloadedOriginal.getStatus(), "Original entry must be marked as VOID");
+        assertEquals(JournalStatus.POSTED, reloadedOriginal.getStatus(), "Original entry must remain POSTED so net ledger balance is 0.00");
 
         BusinessException dupEx = assertThrows(BusinessException.class,
                 () -> postingService.reverseJournalEntry(originalId, "Second attempt"));

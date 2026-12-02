@@ -123,10 +123,7 @@ public class StockTransferServiceImpl implements StockTransferService {
 
         // Issue stock from source warehouse
         for (StockTransferLine line : trf.getLines()) {
-            BigDecimal currentCost = costingService.getCurrentAverageCost(line.getItemId(), trf.getFromWarehouseId());
-            line.setUnitCost(currentCost);
-
-            stockService.issueStock(
+            StockMovement issued = stockService.issueStock(
                     companyId,
                     line.getItemId(),
                     trf.getFromWarehouseId(),
@@ -137,6 +134,10 @@ public class StockTransferServiceImpl implements StockTransferService {
                     line.getId(),
                     null
             );
+            BigDecimal issuedCost = (issued != null && issued.getUnitCost() != null)
+                    ? issued.getUnitCost()
+                    : costingService.getCurrentAverageCost(line.getItemId(), trf.getFromWarehouseId());
+            line.setUnitCost(issuedCost);
         }
 
         trf.setStatus(TransferStatus.IN_TRANSIT);

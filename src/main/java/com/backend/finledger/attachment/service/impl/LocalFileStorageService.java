@@ -126,7 +126,7 @@ public class LocalFileStorageService implements FileStorageService {
         boolean extAllowed = ALLOWED_EXTENSIONS.contains(ext);
         boolean typeAllowed = contentType != null && ALLOWED_CONTENT_TYPES.contains(contentType.toLowerCase(Locale.ROOT));
 
-        if (!extAllowed && !typeAllowed) {
+        if (!extAllowed || !typeAllowed) {
             throw new BusinessException("INVALID_FILE_TYPE",
                     "Invalid file type. Only JPG, PNG, and PDF files up to 10MB are permitted.");
         }

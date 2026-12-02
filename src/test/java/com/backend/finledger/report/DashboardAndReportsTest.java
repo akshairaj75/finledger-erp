@@ -166,6 +166,10 @@ class DashboardAndReportsTest {
         when(journalEntryRepository.searchJournalEntries(eq(1L), any(), any(), any(), any(), any()))
                 .thenReturn(new PageImpl<>(Collections.emptyList()));
 
+        currentUserMock.when(() -> CurrentUser.hasAnyAuthority("REPORT_VIEW", "INVOICE_VIEW")).thenReturn(true);
+        currentUserMock.when(() -> CurrentUser.hasAnyAuthority("REPORT_VIEW", "BILL_VIEW")).thenReturn(true);
+        currentUserMock.when(() -> CurrentUser.hasAnyAuthority("CRM_VIEW_ALL", "ROLE_ADMIN", "ADMIN")).thenReturn(true);
+
         DashboardSummaryDto summary = reportService.getDashboardSummary(null, null);
 
         assertNotNull(summary);
@@ -232,6 +236,7 @@ class DashboardAndReportsTest {
         assertEquals(BigDecimal.valueOf(25000), pnl.totalExpenses());
         assertEquals(BigDecimal.valueOf(35000), pnl.netProfit());
 
+        currentUserMock.when(() -> CurrentUser.hasAnyAuthority("REPORT_VIEW")).thenReturn(true);
         byte[] pnlXlsx = reportService.exportReport("profit-loss", "xlsx",
                 Map.of("from", "2026-01-01", "to", "2026-12-31"));
         assertNotNull(pnlXlsx);
@@ -286,6 +291,9 @@ class DashboardAndReportsTest {
         when(journalLineRepository.getAccountBalanceSummariesBetween(
                 eq(1L), any(LocalDate.class), any(LocalDate.class), eq(null)))
                 .thenReturn(Collections.emptyList());
+
+        currentUserMock.when(() -> CurrentUser.hasAnyAuthority("REPORT_VIEW")).thenReturn(true);
+        currentUserMock.when(() -> CurrentUser.hasAnyAuthority("REPORT_VIEW", "LEDGER_VIEW")).thenReturn(true);
 
         byte[] xlsxBytes = reportService.exportReport("balance-sheet", "xlsx", Map.of("asOf", "2026-10-31"));
         assertNotNull(xlsxBytes);
@@ -372,6 +380,7 @@ class DashboardAndReportsTest {
         assertTrue(bs.balanced());
 
         // Excel export assertions
+        currentUserMock.when(() -> CurrentUser.hasAnyAuthority("REPORT_VIEW")).thenReturn(true);
         byte[] bsXlsx = reportService.exportReport("balance-sheet", "xlsx", Map.of("asOf", "2026-10-31"));
         assertNotNull(bsXlsx);
         try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(bsXlsx))) {

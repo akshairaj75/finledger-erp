@@ -4,6 +4,7 @@ import com.backend.finledger.sales.dto.ArAgeingCustomerDto;
 import com.backend.finledger.sales.dto.ArAgeingReportDto;
 import com.backend.finledger.sales.entity.Customer;
 import com.backend.finledger.sales.entity.Invoice;
+import com.backend.finledger.sales.entity.InvoiceDocType;
 import com.backend.finledger.sales.entity.InvoiceStatus;
 import com.backend.finledger.sales.repository.CustomerRepository;
 import com.backend.finledger.sales.repository.InvoiceRepository;
@@ -45,6 +46,9 @@ public class ArAgeingServiceImpl implements ArAgeingService {
 
         Map<Long, List<Invoice>> customerInvoiceMap = new LinkedHashMap<>();
         for (Invoice inv : openInvoices) {
+            if (inv.getDocType() == InvoiceDocType.CREDIT_NOTE) {
+                continue;
+            }
             customerInvoiceMap.computeIfAbsent(inv.getCustomerId(), k -> new ArrayList<>()).add(inv);
         }
 
@@ -73,7 +77,9 @@ public class ArAgeingServiceImpl implements ArAgeingService {
             BigDecimal custTotal = BigDecimal.ZERO;
 
             for (Invoice inv : invoices) {
-                BigDecimal balance = inv.getBalanceDue();
+                BigDecimal rate = (inv.getExchangeRate() != null && inv.getExchangeRate().compareTo(BigDecimal.ZERO) > 0)
+                        ? inv.getExchangeRate() : BigDecimal.ONE;
+                BigDecimal balance = inv.getBalanceDue().multiply(rate).setScale(2, RoundingMode.HALF_UP);
                 long daysOverdue = ChronoUnit.DAYS.between(inv.getDueDate(), asOf);
 
                 if (daysOverdue <= 0) {

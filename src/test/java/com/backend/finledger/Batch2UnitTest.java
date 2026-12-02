@@ -166,6 +166,7 @@ public class Batch2UnitTest {
         exp1.setCompanyId(COMPANY_ID);
         exp1.setEmployeeUserId(USER_ID);
         exp1.setPaidBy(PaidBy.EMPLOYEE);
+        exp1.setStatus(ExpenseStatus.POSTED);
         exp1.setExchangeRate(BigDecimal.ONE);
         exp1.setTotal(new BigDecimal("300.00"));
 
@@ -574,10 +575,10 @@ public class Batch2UnitTest {
 
         when(accountRepo.findByCompanyIdOrderByCodeAsc(COMPANY_ID)).thenReturn(List.of());
         when(jlRepo.getAccountBalanceSummariesBetweenExcludingSourceType(eq(COMPANY_ID), any(), any(), any(), any())).thenReturn(List.of());
-        when(arService.getArAgeingReport(any())).thenReturn(new com.backend.finledger.sales.dto.ArAgeingReportDto(
+        lenient().when(arService.getArAgeingReport(any())).thenReturn(new com.backend.finledger.sales.dto.ArAgeingReportDto(
                 LocalDate.now(), List.of(), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO
         ));
-        when(apService.getApAgeingReport(any())).thenReturn(new com.backend.finledger.purchases.dto.ApAgeingReportDto(
+        lenient().when(apService.getApAgeingReport(any())).thenReturn(new com.backend.finledger.purchases.dto.ApAgeingReportDto(
                 LocalDate.now(), List.of(), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO
         ));
         when(bankRepo.findByCompanyIdAndIsActiveTrue(COMPANY_ID)).thenReturn(List.of());

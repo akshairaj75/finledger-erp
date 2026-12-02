@@ -12,6 +12,8 @@ import com.backend.finledger.common.pdf.PdfBrandingHeaderBuilder;
 import com.backend.finledger.common.pdf.PdfCellRenderers;
 import com.backend.finledger.company.entity.Company;
 import com.backend.finledger.company.repository.CompanyRepository;
+import com.backend.finledger.currency.entity.ExchangeRate;
+import com.backend.finledger.currency.repository.ExchangeRateRepository;
 import com.backend.finledger.ledger.entity.*;
 import com.backend.finledger.ledger.repository.*;
 import com.backend.finledger.ledger.service.PostingService;
@@ -83,6 +85,9 @@ public class InvoiceServiceImpl implements InvoiceService {
     private final StockService stockService;
     private final MailService mailService;
     private final FileStorageService fileStorageService;
+
+    @Autowired(required = false)
+    private ExchangeRateRepository exchangeRateRepository;
 
     public InvoiceServiceImpl(InvoiceRepository invoiceRepository,
                               CustomerRepository customerRepository,
@@ -163,9 +168,10 @@ public class InvoiceServiceImpl implements InvoiceService {
         if (currency == null) {
             currency = company.getBaseCurrency();
         }
+        currency = currency.toUpperCase(Locale.ROOT);
         invoice.setCurrencyCode(currency);
-        invoice.setExchangeRate(request.exchangeRate() != null && request.exchangeRate().compareTo(BigDecimal.ZERO) > 0
-                ? request.exchangeRate() : BigDecimal.ONE.setScale(6, RoundingMode.HALF_UP));
+        invoice.setExchangeRate(resolveExchangeRate(
+                companyId, currency, company.getBaseCurrency(), request.invoiceDate(), request.exchangeRate()));
 
         invoice.setStatus(InvoiceStatus.DRAFT);
         invoice.setNotes(request.notes());
@@ -347,12 +353,7 @@ public class InvoiceServiceImpl implements InvoiceService {
                 if (line.getItemId() != null) {
                     itemRepository.findByCompanyIdAndId(companyId, line.getItemId()).ifPresent(item -> {
                         if (item.getItemType() == ItemType.INVENTORY) {
-                            Long whId = line.getWarehouseId();
-                            if (whId == null) {
-                                whId = warehouseRepository.findFirstByCompanyIdAndIsDefaultTrue(companyId)
-                                        .map(Warehouse::getId)
-                                        .orElse(1L);
-                            }
+                            Long whId = resolveWarehouseId(companyId, line.getWarehouseId());
 
                             StockMovement sm = stockService.issueStock(
                                     companyId,
@@ -541,12 +542,7 @@ public class InvoiceServiceImpl implements InvoiceService {
                 if (line.getItemId() != null) {
                     itemRepository.findByCompanyIdAndId(companyId, line.getItemId()).ifPresent(item -> {
                         if (item.getItemType() == ItemType.INVENTORY) {
-                            Long whId = line.getWarehouseId();
-                            if (whId == null) {
-                                whId = warehouseRepository.findFirstByCompanyIdAndIsDefaultTrue(companyId)
-                                        .map(Warehouse::getId)
-                                        .orElse(1L);
-                            }
+                            Long whId = resolveWarehouseId(companyId, line.getWarehouseId());
                             BigDecimal cost = line.getUnitCost() != null ? line.getUnitCost() : BigDecimal.ZERO;
                             stockService.receiveStock(
                                     companyId,
@@ -621,13 +617,16 @@ public class InvoiceServiceImpl implements InvoiceService {
                 billToRows.add(new String[]{"Phone", customer.getPhone()});
             }
 
+            boolean isCreditNote = invoice.getDocType() == InvoiceDocType.CREDIT_NOTE;
+            String dateLabel = isCreditNote ? "Credit Note Date" : "Invoice Date";
+            String detailsTitle = isCreditNote ? "CREDIT NOTE DETAILS" : "INVOICE DETAILS";
             List<String[]> metaRows = List.of(
-                    new String[]{"Invoice Date", invoice.getInvoiceDate().format(DateTimeFormatter.ISO_DATE)},
-                    new String[]{"Due Date", invoice.getDueDate().format(DateTimeFormatter.ISO_DATE)},
+                    new String[]{dateLabel, FinLedgerPdfTheme.fmtDate(invoice.getInvoiceDate())},
+                    new String[]{"Due Date", FinLedgerPdfTheme.fmtDate(invoice.getDueDate())},
                     new String[]{"Currency", invoice.getCurrencyCode()},
                     new String[]{"Balance Due", FinLedgerPdfTheme.fmtMoney(invoice.getBalanceDue()) + " " + invoice.getCurrencyCode()}
             );
-            PdfBillingHelper.addTwoColumnMetaCards(document, "BILL TO", billToRows, "INVOICE DETAILS", metaRows);
+            PdfBillingHelper.addTwoColumnMetaCards(document, "BILL TO", billToRows, detailsTitle, metaRows);
 
             PdfPTable table = new PdfPTable(7);
             table.setWidthPercentage(100);
@@ -656,7 +655,7 @@ public class InvoiceServiceImpl implements InvoiceService {
 
             String ccy = invoice.getCurrencyCode();
             List<PdfBillingHelper.TotalsRow> totalRows = new ArrayList<>();
-            totalRows.add(new PdfBillingHelper.TotalsRow("Subtotal (Net)", FinLedgerPdfTheme.fmtMoney(invoice.getSubtotal()) + " " + ccy, false, false));
+            totalRows.add(new PdfBillingHelper.TotalsRow("Subtotal", FinLedgerPdfTheme.fmtMoney(invoice.getSubtotal()) + " " + ccy, false, false));
             if (invoice.getDiscountTotal() != null && invoice.getDiscountTotal().compareTo(BigDecimal.ZERO) > 0) {
                 totalRows.add(new PdfBillingHelper.TotalsRow("Discount", "-" + FinLedgerPdfTheme.fmtMoney(invoice.getDiscountTotal()) + " " + ccy, false, false));
             }
@@ -707,6 +706,15 @@ public class InvoiceServiceImpl implements InvoiceService {
             );
             calculatedLines.add(calc);
 
+            if (lr.warehouseId() != null) {
+                warehouseRepository.findByCompanyIdAndId(companyId, lr.warehouseId())
+                        .orElseThrow(() -> new BusinessException("WAREHOUSE_NOT_FOUND", "Warehouse not found for id: " + lr.warehouseId()));
+            }
+            if (lr.itemId() != null) {
+                itemRepository.findByCompanyIdAndId(companyId, lr.itemId())
+                        .orElseThrow(() -> new BusinessException("ITEM_NOT_FOUND", "Item not found for id: " + lr.itemId()));
+            }
+
             InvoiceLine line = new InvoiceLine();
             line.setLineNo(lineNo++);
             line.setItemId(lr.itemId());
@@ -731,6 +739,38 @@ public class InvoiceServiceImpl implements InvoiceService {
         invoice.setTotal(totals.grandTotal());
         invoice.setAmountPaid(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
         invoice.setBalanceDue(totals.grandTotal());
+    }
+
+    private Long resolveWarehouseId(Long companyId, Long requestedWarehouseId) {
+        if (requestedWarehouseId != null) {
+            return requestedWarehouseId;
+        }
+        return warehouseRepository.findFirstByCompanyIdAndIsDefaultTrue(companyId)
+                .or(() -> warehouseRepository.findFirstByCompanyIdAndIsActiveTrueOrderByIdAsc(companyId))
+                .map(Warehouse::getId)
+                .orElseThrow(() -> new BusinessException("WAREHOUSE_REQUIRED",
+                        "No warehouse configured for company. Please create a default warehouse."));
+    }
+
+    private BigDecimal resolveExchangeRate(Long companyId, String currency, String baseCurrency,
+                                             LocalDate txnDate, BigDecimal requestedRate) {
+        if (requestedRate != null && requestedRate.compareTo(BigDecimal.ZERO) > 0) {
+            return requestedRate.setScale(6, RoundingMode.HALF_UP);
+        }
+        if (currency == null || baseCurrency == null || currency.equalsIgnoreCase(baseCurrency)) {
+            return BigDecimal.ONE.setScale(6, RoundingMode.HALF_UP);
+        }
+        if (exchangeRateRepository == null) {
+            return BigDecimal.ONE.setScale(6, RoundingMode.HALF_UP);
+        }
+        LocalDate effectiveDate = txnDate != null ? txnDate : LocalDate.now();
+        return exchangeRateRepository
+                .findFirstByCompanyIdAndFromCurrencyAndToCurrencyAndRateDateLessThanEqualOrderByRateDateDesc(
+                        companyId, currency, baseCurrency, effectiveDate)
+                .map(ExchangeRate::getRate)
+                .map(r -> r.setScale(6, RoundingMode.HALF_UP))
+                .orElseThrow(() -> new BusinessException("EXCHANGE_RATE_NOT_FOUND",
+                        "No exchange rate configured for " + currency + " to " + baseCurrency + " on or before " + effectiveDate));
     }
 
     private InvoiceDto mapToDtoWithCustomer(Invoice invoice, Customer customer) {

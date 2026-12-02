@@ -3,6 +3,7 @@ package com.backend.finledger.purchases.service.impl;
 import com.backend.finledger.purchases.dto.ApAgeingReportDto;
 import com.backend.finledger.purchases.dto.ApAgeingVendorDto;
 import com.backend.finledger.purchases.entity.Bill;
+import com.backend.finledger.purchases.entity.BillDocType;
 import com.backend.finledger.purchases.entity.BillStatus;
 import com.backend.finledger.purchases.entity.Vendor;
 import com.backend.finledger.purchases.repository.BillRepository;
@@ -45,6 +46,9 @@ public class ApAgeingServiceImpl implements ApAgeingService {
 
         Map<Long, List<Bill>> vendorBillMap = new LinkedHashMap<>();
         for (Bill bill : openBills) {
+            if (bill.getDocType() == BillDocType.DEBIT_NOTE) {
+                continue;
+            }
             vendorBillMap.computeIfAbsent(bill.getVendorId(), k -> new ArrayList<>()).add(bill);
         }
 
@@ -73,7 +77,9 @@ public class ApAgeingServiceImpl implements ApAgeingService {
             BigDecimal vTotal = BigDecimal.ZERO;
 
             for (Bill bill : bills) {
-                BigDecimal balance = bill.getBalanceDue();
+                BigDecimal rate = (bill.getExchangeRate() != null && bill.getExchangeRate().compareTo(BigDecimal.ZERO) > 0)
+                        ? bill.getExchangeRate() : BigDecimal.ONE;
+                BigDecimal balance = bill.getBalanceDue().multiply(rate).setScale(2, RoundingMode.HALF_UP);
                 long daysOverdue = ChronoUnit.DAYS.between(bill.getDueDate(), asOf);
 
                 if (daysOverdue <= 0) {

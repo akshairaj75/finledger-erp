@@ -135,7 +135,7 @@ public final class PdfCellRenderers {
             cb.restoreState();
 
             String leftText = companyName + (docLabel.isBlank() ? "" : "  •  " + docLabel)
-                    + "  •  Generated " + LocalDate.now();
+                    + "  •  Generated " + FinLedgerPdfTheme.fmtDate(LocalDate.now());
             ColumnText.showTextAligned(cb, Element.ALIGN_LEFT,
                     new Phrase(leftText, FinLedgerPdfTheme.FONT_FOOTER), left, yText, 0);
 

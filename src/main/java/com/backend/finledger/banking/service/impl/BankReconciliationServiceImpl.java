@@ -131,6 +131,22 @@ public class BankReconciliationServiceImpl implements BankReconciliationService 
             throw new BusinessException("INVALID_GL_ACCOUNT", "Journal line does not belong to the bank GL account");
         }
 
+        if (Boolean.TRUE.equals(journalLine.getIsReconciled())
+                && !Objects.equals(stmtLine.getMatchedJournalLineId(), journalLine.getId())) {
+            throw new BusinessException("JOURNAL_LINE_ALREADY_RECONCILED",
+                    "Journal line is already reconciled to another statement line");
+        }
+
+        // If statement line was previously matched to a different journal line, unmark the old journal line
+        if (stmtLine.getMatchedJournalLineId() != null
+                && !Objects.equals(stmtLine.getMatchedJournalLineId(), journalLine.getId())) {
+            journalLineRepository.findByCompanyIdAndId(companyId, stmtLine.getMatchedJournalLineId())
+                    .ifPresent(prevJl -> {
+                        prevJl.setIsReconciled(false);
+                        journalLineRepository.save(prevJl);
+                    });
+        }
+
         stmtLine.setMatchedJournalLineId(journalLine.getId());
         stmtLine.setMatchStatus(MatchStatus.MATCHED);
         statementLineRepository.save(stmtLine);
@@ -153,6 +169,19 @@ public class BankReconciliationServiceImpl implements BankReconciliationService 
 
         BankAccount bankAccount = getBankAccountOrThrow(recon.getBankAccountId());
         BankStatementLine stmtLine = getCompanyStatementLineOrThrow(companyId, statementLineId, recon.getBankAccountId());
+
+        if (stmtLine.getMatchStatus() == MatchStatus.MATCHED) {
+            boolean lockedByCompletedRecon = reconciliationRepository
+                    .findByCompanyIdAndBankAccountIdOrderByStatementDateDesc(companyId, bankAccount.getId())
+                    .stream()
+                    .anyMatch(r -> r.getStatus() == ReconciliationStatus.COMPLETED
+                            && !Objects.equals(r.getId(), recon.getId())
+                            && (stmtLine.getTxnDate() == null || !r.getStatementDate().isBefore(stmtLine.getTxnDate())));
+            if (lockedByCompletedRecon) {
+                throw new BusinessException("RECONCILIATION_ALREADY_COMPLETED",
+                        "Cannot unmatch a statement line that belongs to a completed reconciliation");
+            }
+        }
 
         if (stmtLine.getMatchedJournalLineId() != null) {
             journalLineRepository.findByCompanyIdAndId(companyId, stmtLine.getMatchedJournalLineId()).ifPresent(jl -> {

@@ -6,6 +6,8 @@ import com.backend.finledger.common.NumberSeriesService;
 import com.backend.finledger.common.PageResponse;
 import com.backend.finledger.company.entity.Company;
 import com.backend.finledger.company.repository.CompanyRepository;
+import com.backend.finledger.currency.entity.ExchangeRate;
+import com.backend.finledger.currency.repository.ExchangeRateRepository;
 import com.backend.finledger.inventory.entity.Item;
 import com.backend.finledger.inventory.entity.ItemType;
 import com.backend.finledger.inventory.entity.MovementType;
@@ -38,6 +40,7 @@ import com.backend.finledger.security.CurrentUser;
 import com.backend.finledger.tax.entity.TaxRate;
 import com.backend.finledger.tax.repository.TaxRateRepository;
 import com.backend.finledger.tax.service.TaxCalculator;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -66,6 +69,9 @@ public class BillServiceImpl implements BillService {
     private final ItemRepository itemRepository;
     private final WarehouseRepository warehouseRepository;
     private final StockService stockService;
+
+    @Autowired(required = false)
+    private ExchangeRateRepository exchangeRateRepository;
 
     public BillServiceImpl(BillRepository billRepository,
                            VendorRepository vendorRepository,
@@ -131,11 +137,11 @@ public class BillServiceImpl implements BillService {
         if (currency == null) {
             currency = company.getBaseCurrency();
         }
+        currency = currency.toUpperCase(java.util.Locale.ROOT);
         bill.setCurrencyCode(currency);
 
-        BigDecimal exchangeRate = (request.exchangeRate() != null && request.exchangeRate().compareTo(BigDecimal.ZERO) > 0)
-                ? request.exchangeRate()
-                : BigDecimal.ONE;
+        BigDecimal exchangeRate = resolveExchangeRate(
+                companyId, currency, company.getBaseCurrency(), request.billDate(), request.exchangeRate());
         bill.setExchangeRate(exchangeRate);
         bill.setStatus(BillStatus.DRAFT);
         bill.setNotes(request.notes());
@@ -301,12 +307,7 @@ public class BillServiceImpl implements BillService {
                 if (line.getItemId() != null) {
                     itemRepository.findByCompanyIdAndId(companyId, line.getItemId()).ifPresent(item -> {
                         if (item.getItemType() == ItemType.INVENTORY) {
-                            Long whId = line.getWarehouseId();
-                            if (whId == null) {
-                                whId = warehouseRepository.findFirstByCompanyIdAndIsDefaultTrue(companyId)
-                                        .map(Warehouse::getId)
-                                        .orElse(1L);
-                            }
+                            Long whId = resolveWarehouseId(companyId, line.getWarehouseId());
 
                             BigDecimal effectiveRate = (bill.getExchangeRate() != null && bill.getExchangeRate().compareTo(BigDecimal.ZERO) > 0)
                                     ? bill.getExchangeRate() : BigDecimal.ONE;
@@ -429,7 +430,7 @@ public class BillServiceImpl implements BillService {
             throw new BusinessException("CANNOT_VOID_PAID_BILL", "Cannot void bill with payments allocated. Void payments first.");
         }
 
-        if (bill.getStatus() == BillStatus.APPROVED || bill.getStatus() == BillStatus.PARTIAL) {
+        if (bill.getStatus() == BillStatus.APPROVED || bill.getStatus() == BillStatus.PARTIAL || bill.getStatus() == BillStatus.OVERDUE) {
             if (bill.getJournalEntryId() != null) {
                 postingService.reverseJournalEntry(bill.getJournalEntryId(), reason != null ? reason : "Bill voided");
             }
@@ -440,12 +441,7 @@ public class BillServiceImpl implements BillService {
                     if (line.getItemId() != null) {
                         itemRepository.findByCompanyIdAndId(companyId, line.getItemId()).ifPresent(item -> {
                             if (item.getItemType() == ItemType.INVENTORY) {
-                                Long whId = line.getWarehouseId();
-                                if (whId == null) {
-                                    whId = warehouseRepository.findFirstByCompanyIdAndIsDefaultTrue(companyId)
-                                            .map(Warehouse::getId)
-                                            .orElse(1L);
-                                }
+                                Long whId = resolveWarehouseId(companyId, line.getWarehouseId());
                                 stockService.issueStock(
                                         companyId,
                                         item.getId(),
@@ -504,6 +500,15 @@ public class BillServiceImpl implements BillService {
             );
             calculatedLines.add(calc);
 
+            if (lr.warehouseId() != null) {
+                warehouseRepository.findByCompanyIdAndId(companyId, lr.warehouseId())
+                        .orElseThrow(() -> new BusinessException("WAREHOUSE_NOT_FOUND", "Warehouse not found for id: " + lr.warehouseId()));
+            }
+            if (lr.itemId() != null) {
+                itemRepository.findByCompanyIdAndId(companyId, lr.itemId())
+                        .orElseThrow(() -> new BusinessException("ITEM_NOT_FOUND", "Item not found for id: " + lr.itemId()));
+            }
+
             BillLine line = new BillLine();
             line.setLineNo(lineNo++);
             line.setItemId(lr.itemId());
@@ -526,6 +531,38 @@ public class BillServiceImpl implements BillService {
         bill.setTotal(totals.grandTotal());
         bill.setAmountPaid(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
         bill.setBalanceDue(totals.grandTotal());
+    }
+
+    private Long resolveWarehouseId(Long companyId, Long requestedWarehouseId) {
+        if (requestedWarehouseId != null) {
+            return requestedWarehouseId;
+        }
+        return warehouseRepository.findFirstByCompanyIdAndIsDefaultTrue(companyId)
+                .or(() -> warehouseRepository.findFirstByCompanyIdAndIsActiveTrueOrderByIdAsc(companyId))
+                .map(Warehouse::getId)
+                .orElseThrow(() -> new BusinessException("WAREHOUSE_REQUIRED",
+                        "No warehouse configured for company. Please create a default warehouse."));
+    }
+
+    private BigDecimal resolveExchangeRate(Long companyId, String currency, String baseCurrency,
+                                             LocalDate txnDate, BigDecimal requestedRate) {
+        if (requestedRate != null && requestedRate.compareTo(BigDecimal.ZERO) > 0) {
+            return requestedRate.setScale(6, RoundingMode.HALF_UP);
+        }
+        if (currency == null || baseCurrency == null || currency.equalsIgnoreCase(baseCurrency)) {
+            return BigDecimal.ONE.setScale(6, RoundingMode.HALF_UP);
+        }
+        if (exchangeRateRepository == null) {
+            return BigDecimal.ONE.setScale(6, RoundingMode.HALF_UP);
+        }
+        LocalDate effectiveDate = txnDate != null ? txnDate : LocalDate.now();
+        return exchangeRateRepository
+                .findFirstByCompanyIdAndFromCurrencyAndToCurrencyAndRateDateLessThanEqualOrderByRateDateDesc(
+                        companyId, currency, baseCurrency, effectiveDate)
+                .map(ExchangeRate::getRate)
+                .map(r -> r.setScale(6, RoundingMode.HALF_UP))
+                .orElseThrow(() -> new BusinessException("EXCHANGE_RATE_NOT_FOUND",
+                        "No exchange rate configured for " + currency + " to " + baseCurrency + " on or before " + effectiveDate));
     }
 
     private BillDto mapToDtoWithVendor(Bill bill, Vendor vendor) {

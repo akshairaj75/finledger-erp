@@ -11,6 +11,8 @@ import com.backend.finledger.common.NumberSeriesService;
 import com.backend.finledger.common.PageResponse;
 import com.backend.finledger.company.entity.Company;
 import com.backend.finledger.company.repository.CompanyRepository;
+import com.backend.finledger.currency.entity.ExchangeRate;
+import com.backend.finledger.currency.repository.ExchangeRateRepository;
 import com.backend.finledger.expense.dto.*;
 import com.backend.finledger.expense.entity.*;
 import com.backend.finledger.expense.repository.ExpenseApprovalRepository;
@@ -33,6 +35,7 @@ import com.backend.finledger.tax.entity.TaxRate;
 import com.backend.finledger.tax.repository.TaxRateRepository;
 import com.backend.finledger.user.entity.User;
 import com.backend.finledger.user.repository.UserRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -63,6 +66,9 @@ public class ExpenseServiceImpl implements ExpenseService {
     private final NumberSeriesService numberSeriesService;
     private final ApprovalPolicy approvalPolicy;
     private final AttachmentRepository attachmentRepository;
+
+    @Autowired(required = false)
+    private ExchangeRateRepository exchangeRateRepository;
 
     public ExpenseServiceImpl(
             ExpenseRepository expenseRepository,
@@ -172,9 +178,8 @@ public class ExpenseServiceImpl implements ExpenseService {
                 ? request.currencyCode().toUpperCase(Locale.ROOT)
                 : company.getBaseCurrency();
 
-        BigDecimal exchangeRate = request.exchangeRate() != null && request.exchangeRate().compareTo(BigDecimal.ZERO) > 0
-                ? request.exchangeRate()
-                : BigDecimal.ONE;
+        BigDecimal exchangeRate = resolveExchangeRate(
+                companyId, currencyCode, company.getBaseCurrency(), request.expenseDate(), request.exchangeRate());
 
         Expense expense = new Expense();
         expense.setCompanyId(companyId);
@@ -186,7 +191,14 @@ public class ExpenseServiceImpl implements ExpenseService {
         expense.setPayeeName(request.payeeName());
 
         if (request.paidBy() == PaidBy.EMPLOYEE) {
-            Long empId = request.employeeUserId() != null ? request.employeeUserId() : currentUserId;
+            Long empId = currentUserId;
+            if (request.employeeUserId() != null && !request.employeeUserId().equals(currentUserId)) {
+                if (!CurrentUser.hasAnyAuthority("EXPENSE_APPROVE", "EXPENSE_REIMBURSE", "SETTINGS_EDIT")) {
+                    throw new ForbiddenException("ACCESS_DENIED",
+                            "You cannot create an expense claim on behalf of another employee.");
+                }
+                empId = request.employeeUserId();
+            }
             expense.setEmployeeUserId(empId);
             expense.setStatus(ExpenseStatus.DRAFT);
         } else {
@@ -230,7 +242,13 @@ public class ExpenseServiceImpl implements ExpenseService {
 
         if (request.expenseDate() != null) expense.setExpenseDate(request.expenseDate());
         if (request.paidBy() != null) expense.setPaidBy(request.paidBy());
-        if (request.employeeUserId() != null) expense.setEmployeeUserId(request.employeeUserId());
+        if (request.employeeUserId() != null && !request.employeeUserId().equals(expense.getEmployeeUserId())) {
+            if (!CurrentUser.hasAnyAuthority("EXPENSE_APPROVE", "EXPENSE_REIMBURSE", "SETTINGS_EDIT")) {
+                throw new ForbiddenException("ACCESS_DENIED",
+                        "You cannot reassign an expense claim to another employee.");
+            }
+            expense.setEmployeeUserId(request.employeeUserId());
+        }
         if (request.vendorId() != null) expense.setVendorId(request.vendorId());
         if (request.payeeName() != null) expense.setPayeeName(request.payeeName());
         if (request.bankAccountId() != null) expense.setBankAccountId(request.bankAccountId());
@@ -294,6 +312,19 @@ public class ExpenseServiceImpl implements ExpenseService {
         List<ExpenseApproval> existingApprovals = expenseApprovalRepository.findByExpenseIdOrderByStepAsc(expense.getId());
         int nextStep = existingApprovals.size() + 1;
         int requiredSteps = approvalPolicy.getRequiredApprovalSteps(expense);
+
+        boolean alreadyApprovedByCurrentUser = existingApprovals.stream()
+                .anyMatch(a -> a.getDecision() == ApprovalDecision.APPROVED && currentUserId.equals(a.getApproverId()));
+        if (alreadyApprovedByCurrentUser) {
+            throw new ForbiddenException("DUPLICATE_APPROVER_NOT_ALLOWED",
+                    "An approver cannot approve multiple steps of the same expense claim.");
+        }
+
+        if (approvalPolicy.isFinanceStep(expense, nextStep)
+                && !CurrentUser.hasAnyAuthority("EXPENSE_REIMBURSE", "SETTINGS_EDIT")) {
+            throw new ForbiddenException("FINANCE_APPROVAL_REQUIRED",
+                    "Finance authority (EXPENSE_REIMBURSE) is required for final approval above the policy threshold.");
+        }
 
         ExpenseApproval approval = new ExpenseApproval(
                 expense.getId(),
@@ -764,5 +795,26 @@ public class ExpenseServiceImpl implements ExpenseService {
                     );
                 })
                 .toList();
+    }
+
+    private BigDecimal resolveExchangeRate(Long companyId, String currency, String baseCurrency,
+                                             LocalDate txnDate, BigDecimal requestedRate) {
+        if (requestedRate != null && requestedRate.compareTo(BigDecimal.ZERO) > 0) {
+            return requestedRate.setScale(6, RoundingMode.HALF_UP);
+        }
+        if (currency == null || baseCurrency == null || currency.equalsIgnoreCase(baseCurrency)) {
+            return BigDecimal.ONE.setScale(6, RoundingMode.HALF_UP);
+        }
+        if (exchangeRateRepository == null) {
+            return BigDecimal.ONE.setScale(6, RoundingMode.HALF_UP);
+        }
+        LocalDate effectiveDate = txnDate != null ? txnDate : LocalDate.now();
+        return exchangeRateRepository
+                .findFirstByCompanyIdAndFromCurrencyAndToCurrencyAndRateDateLessThanEqualOrderByRateDateDesc(
+                        companyId, currency, baseCurrency, effectiveDate)
+                .map(ExchangeRate::getRate)
+                .map(r -> r.setScale(6, RoundingMode.HALF_UP))
+                .orElseThrow(() -> new BusinessException("EXCHANGE_RATE_NOT_FOUND",
+                        "No exchange rate configured for " + currency + " to " + baseCurrency + " on or before " + effectiveDate));
     }
 }

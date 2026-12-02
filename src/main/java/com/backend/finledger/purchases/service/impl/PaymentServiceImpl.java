@@ -25,6 +25,7 @@ import com.backend.finledger.purchases.dto.PaymentAllocationRequest;
 import com.backend.finledger.purchases.dto.PaymentDto;
 import com.backend.finledger.purchases.dto.PaymentRequest;
 import com.backend.finledger.purchases.entity.Bill;
+import com.backend.finledger.purchases.entity.BillDocType;
 import com.backend.finledger.purchases.entity.BillStatus;
 import com.backend.finledger.purchases.entity.Payment;
 import com.backend.finledger.purchases.entity.PaymentAllocation;
@@ -157,6 +158,17 @@ public class PaymentServiceImpl implements PaymentService {
                 if (bill.getStatus() == BillStatus.DRAFT || bill.getStatus() == BillStatus.VOID) {
                     throw new BusinessException("INVALID_BILL_STATUS",
                             "Cannot allocate payment to bill #" + bill.getBillNo() + " with status: " + bill.getStatus());
+                }
+
+                if (bill.getDocType() == BillDocType.DEBIT_NOTE) {
+                    throw new BusinessException("INVALID_DOCUMENT_TYPE",
+                            "Cannot allocate a payment to debit note #" + bill.getBillNo());
+                }
+
+                if (bill.getCurrencyCode() != null && !bill.getCurrencyCode().equalsIgnoreCase(currency)) {
+                    throw new BusinessException("CURRENCY_MISMATCH",
+                            "Payment currency (" + currency + ") does not match bill #" + bill.getBillNo()
+                            + " currency (" + bill.getCurrencyCode() + ")");
                 }
 
                 BigDecimal allocAmount = ar.amount().setScale(2, RoundingMode.HALF_UP);

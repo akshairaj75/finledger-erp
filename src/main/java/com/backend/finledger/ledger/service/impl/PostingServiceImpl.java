@@ -351,6 +351,38 @@ public class PostingServiceImpl implements PostingService {
             throw new BusinessException("JOURNAL_UNBALANCED",
                     "Total debit (" + totalDebit + ") must strictly equal total credit (" + totalCredit + ")");
         }
+
+        // Absorb minor per-line FX conversion rounding drift when transaction currency is balanced
+        if (totalBaseDebit.compareTo(totalBaseCredit) != 0
+                && entry.getExchangeRate() != null
+                && entry.getExchangeRate().compareTo(BigDecimal.ONE) != 0) {
+            BigDecimal baseDiff = totalBaseDebit.subtract(totalBaseCredit);
+            BigDecimal tolerance = new BigDecimal("0.01")
+                    .multiply(BigDecimal.valueOf(Math.max(5, entry.getLines().size())));
+            if (baseDiff.abs().compareTo(tolerance) <= 0) {
+                if (baseDiff.compareTo(BigDecimal.ZERO) > 0) {
+                    JournalLine target = entry.getLines().stream()
+                            .filter(l -> l.getBaseCredit() != null && l.getBaseCredit().compareTo(BigDecimal.ZERO) > 0)
+                            .max(java.util.Comparator.comparing(JournalLine::getBaseCredit))
+                            .orElse(null);
+                    if (target != null) {
+                        target.setBaseCredit(target.getBaseCredit().add(baseDiff));
+                        totalBaseCredit = totalBaseCredit.add(baseDiff);
+                    }
+                } else {
+                    BigDecimal absDiff = baseDiff.abs();
+                    JournalLine target = entry.getLines().stream()
+                            .filter(l -> l.getBaseDebit() != null && l.getBaseDebit().compareTo(BigDecimal.ZERO) > 0)
+                            .max(java.util.Comparator.comparing(JournalLine::getBaseDebit))
+                            .orElse(null);
+                    if (target != null) {
+                        target.setBaseDebit(target.getBaseDebit().add(absDiff));
+                        totalBaseDebit = totalBaseDebit.add(absDiff);
+                    }
+                }
+            }
+        }
+
         if (totalBaseDebit.compareTo(totalBaseCredit) != 0) {
             throw new BusinessException("JOURNAL_UNBALANCED",
                     "Total base debit (" + totalBaseDebit + ") must strictly equal total base credit (" + totalBaseCredit + ")");
@@ -438,10 +470,7 @@ public class PostingServiceImpl implements PostingService {
 
         JournalEntry savedReversal = journalEntryRepository.save(reversal);
 
-        // Mark original as VOID
-        original.setStatus(JournalStatus.VOID);
-        journalEntryRepository.save(original);
-
+        // Keep original entry in POSTED status so original + reversal net to 0.00 in ledger queries
         return ledgerMapper.toEntryDto(savedReversal);
     }
 

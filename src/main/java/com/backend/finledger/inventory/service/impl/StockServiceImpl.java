@@ -77,6 +77,9 @@ public class StockServiceImpl implements StockService {
             throw new BusinessException("INVALID_QUANTITY", "Received quantity must be greater than zero");
         }
 
+        requireCompanyItem(companyId, itemId);
+        requireCompanyWarehouse(companyId, warehouseId);
+
         BigDecimal safeUnitCost = (unitCost != null) ? unitCost.setScale(4, RoundingMode.HALF_UP) : BigDecimal.ZERO.setScale(4, RoundingMode.HALF_UP);
 
         // Lock row with SELECT ... FOR UPDATE (pessimistic write)
@@ -135,6 +138,9 @@ public class StockServiceImpl implements StockService {
             throw new BusinessException("INVALID_QUANTITY", "Issued quantity must be greater than zero");
         }
 
+        Item ownedItem = requireCompanyItem(companyId, itemId);
+        Warehouse ownedWarehouse = requireCompanyWarehouse(companyId, warehouseId);
+
         boolean allowNegativeStock = companyRepository != null && Boolean.TRUE.equals(
                 companyRepository.findById(companyId).map(Company::getAllowNegativeStock).orElse(false));
 
@@ -145,9 +151,8 @@ public class StockServiceImpl implements StockService {
                         throw new BusinessException("INSUFFICIENT_STOCK",
                                 "No stock record found for item " + itemId + " in warehouse " + warehouseId);
                     }
-                    Item item = itemRepository.findById(itemId).orElse(null);
-                    BigDecimal fallbackCost = (item != null && item.getPurchasePrice() != null)
-                            ? item.getPurchasePrice() : BigDecimal.ZERO;
+                    BigDecimal fallbackCost = (ownedItem.getPurchasePrice() != null)
+                            ? ownedItem.getPurchasePrice() : BigDecimal.ZERO;
                     StockBalance created = new StockBalance(itemId, warehouseId);
                     created.setQtyOnHand(BigDecimal.ZERO);
                     created.setAvgCost(fallbackCost);
@@ -157,16 +162,12 @@ public class StockServiceImpl implements StockService {
 
         BigDecimal currentQty = balance.getQtyOnHand();
         if (!allowNegativeStock && currentQty.compareTo(quantity) < 0) {
-            Item item = itemRepository.findById(itemId).orElse(null);
-            Warehouse wh = warehouseRepository.findById(warehouseId).orElse(null);
-            String itemLabel = (item != null) ? item.getSku() : String.valueOf(itemId);
-            String whLabel = (wh != null) ? wh.getCode() : String.valueOf(warehouseId);
             throw new BusinessException("INSUFFICIENT_STOCK",
-                    "Insufficient stock for item " + itemLabel + " in warehouse " + whLabel +
+                    "Insufficient stock for item " + ownedItem.getSku() + " in warehouse " + ownedWarehouse.getCode() +
                     ". Available on hand: " + currentQty + ", requested: " + quantity);
         }
 
-        Item item = itemRepository.findById(itemId).orElse(null);
+        Item item = ownedItem;
         BigDecimal currentAvgCost = balance.getAvgCost();
         BigDecimal unitCost;
         if (item != null && item.getCostingMethod() == CostingMethod.FIFO) {

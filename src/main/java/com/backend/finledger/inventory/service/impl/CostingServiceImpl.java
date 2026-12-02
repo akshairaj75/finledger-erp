@@ -21,6 +21,7 @@ public class CostingServiceImpl implements CostingService {
     private static final Set<MovementType> INBOUND_TYPES = Set.of(
             MovementType.OPENING,
             MovementType.PURCHASE,
+            MovementType.SALE_RETURN,
             MovementType.ADJUSTMENT_IN,
             MovementType.TRANSFER_IN
     );

@@ -23,6 +23,7 @@ import com.backend.finledger.ledger.dto.SourceDocumentPostingRequest;
 import com.backend.finledger.sales.dto.*;
 import com.backend.finledger.sales.entity.Customer;
 import com.backend.finledger.sales.entity.Invoice;
+import com.backend.finledger.sales.entity.InvoiceDocType;
 import com.backend.finledger.sales.entity.InvoiceStatus;
 import com.backend.finledger.sales.entity.PaymentMethod;
 import com.backend.finledger.sales.entity.Receipt;
@@ -155,6 +156,17 @@ public class ReceiptServiceImpl implements ReceiptService {
                 if (invoice.getStatus() == InvoiceStatus.DRAFT || invoice.getStatus() == InvoiceStatus.VOID) {
                     throw new BusinessException("INVALID_INVOICE_STATUS",
                             "Cannot allocate payment to invoice #" + invoice.getInvoiceNo() + " with status: " + invoice.getStatus());
+                }
+
+                if (invoice.getDocType() == InvoiceDocType.CREDIT_NOTE) {
+                    throw new BusinessException("INVALID_DOCUMENT_TYPE",
+                            "Cannot allocate a receipt to credit note #" + invoice.getInvoiceNo());
+                }
+
+                if (invoice.getCurrencyCode() != null && !invoice.getCurrencyCode().equalsIgnoreCase(currency)) {
+                    throw new BusinessException("CURRENCY_MISMATCH",
+                            "Receipt currency (" + currency + ") does not match invoice #" + invoice.getInvoiceNo()
+                            + " currency (" + invoice.getCurrencyCode() + ")");
                 }
 
                 BigDecimal allocAmount = ar.amount().setScale(2, RoundingMode.HALF_UP);

@@ -32,7 +32,11 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -57,14 +61,12 @@ public class AuditEntityListener {
             .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
             .setSerializationInclusion(JsonInclude.Include.NON_NULL);
 
-    private static final int MAX_PRE_IMAGE_CACHE = 2048;
-    private static final Map<Integer, String> PRE_IMAGE_CACHE = Collections.synchronizedMap(
-            new LinkedHashMap<>(256, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<Integer, String> eldest) {
-                    return size() > MAX_PRE_IMAGE_CACHE;
-                }
-            });
+    private static final int MAX_PRE_IMAGE_CACHE = 512;
+    private static final ThreadLocal<Map<Object, String>> PRE_IMAGE_CACHE =
+            ThreadLocal.withInitial(IdentityHashMap::new);
+    private static final Set<String> SENSITIVE_FIELDS = Set.of(
+            "passwordhash", "password", "tokenhash", "secret", "accesstoken", "refreshtoken"
+    );
     private static final ThreadLocal<AuditAction> ACTION_OVERRIDE = new ThreadLocal<>();
 
     public static void setActionOverride(AuditAction action) {
@@ -81,8 +83,11 @@ public class AuditEntityListener {
             return;
         }
         try {
-            int key = System.identityHashCode(entity);
-            PRE_IMAGE_CACHE.put(key, toJson(entity));
+            Map<Object, String> cache = PRE_IMAGE_CACHE.get();
+            if (cache.size() >= MAX_PRE_IMAGE_CACHE) {
+                cache.clear();
+            }
+            cache.put(entity, toJson(entity));
         } catch (Exception e) {
             log.trace("Could not capture pre-image for audit: {}", e.getMessage());
         }
@@ -99,6 +104,8 @@ public class AuditEntityListener {
         } catch (Exception e) {
             log.error("Failed to capture audit log on CREATE for {}: {}", entity.getClass().getSimpleName(),
                     e.getMessage());
+        } finally {
+            ACTION_OVERRIDE.remove();
         }
     }
 
@@ -108,8 +115,11 @@ public class AuditEntityListener {
             return;
         }
         try {
-            int key = System.identityHashCode(entity);
-            String oldJson = PRE_IMAGE_CACHE.remove(key);
+            Map<Object, String> cache = PRE_IMAGE_CACHE.get();
+            String oldJson = cache.remove(entity);
+            if (cache.isEmpty()) {
+                PRE_IMAGE_CACHE.remove();
+            }
             String newJson = toJson(entity);
 
             AuditAction action = ACTION_OVERRIDE.get();
@@ -121,6 +131,8 @@ public class AuditEntityListener {
         } catch (Exception e) {
             log.error("Failed to capture audit log on UPDATE for {}: {}", entity.getClass().getSimpleName(),
                     e.getMessage());
+        } finally {
+            ACTION_OVERRIDE.remove();
         }
     }
 
@@ -130,8 +142,11 @@ public class AuditEntityListener {
             return;
         }
         try {
-            int key = System.identityHashCode(entity);
-            PRE_IMAGE_CACHE.put(key, toJson(entity));
+            Map<Object, String> cache = PRE_IMAGE_CACHE.get();
+            if (cache.size() >= MAX_PRE_IMAGE_CACHE) {
+                cache.clear();
+            }
+            cache.put(entity, toJson(entity));
         } catch (Exception e) {
             log.trace("Could not capture pre-remove image for audit: {}", e.getMessage());
         }
@@ -143,13 +158,18 @@ public class AuditEntityListener {
             return;
         }
         try {
-            int key = System.identityHashCode(entity);
-            String oldJson = PRE_IMAGE_CACHE.remove(key);
+            Map<Object, String> cache = PRE_IMAGE_CACHE.get();
+            String oldJson = cache.remove(entity);
+            if (cache.isEmpty()) {
+                PRE_IMAGE_CACHE.remove();
+            }
             AuditAction action = ACTION_OVERRIDE.get() != null ? ACTION_OVERRIDE.get() : AuditAction.DELETE;
             recordAudit(entity, action, oldJson, null);
         } catch (Exception e) {
             log.error("Failed to capture audit log on DELETE for {}: {}", entity.getClass().getSimpleName(),
                     e.getMessage());
+        } finally {
+            ACTION_OVERRIDE.remove();
         }
     }
 
@@ -254,6 +274,9 @@ public class AuditEntityListener {
             for (Field field : current.getDeclaredFields()) {
                 int mod = field.getModifiers();
                 if (Modifier.isStatic(mod) || Modifier.isTransient(mod) || field.isSynthetic()) {
+                    continue;
+                }
+                if (SENSITIVE_FIELDS.contains(field.getName().toLowerCase(Locale.ROOT))) {
                     continue;
                 }
                 if (field.isAnnotationPresent(OneToMany.class)

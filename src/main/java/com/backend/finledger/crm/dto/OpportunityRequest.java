@@ -21,6 +21,13 @@ public record OpportunityRequest(
     String currencyCode,
     Byte probabilityPct,
     LocalDate expectedCloseDate,
-    Long ownerUserId
-) {}
+    Long ownerUserId,
+    String lostReason
+) {
+    public OpportunityRequest(String title, Long leadId, Long customerId, Long contactId,
+                              Long stageId, BigDecimal expectedValue, String currencyCode,
+                              Byte probabilityPct, LocalDate expectedCloseDate, Long ownerUserId) {
+        this(title, leadId, customerId, contactId, stageId, expectedValue, currencyCode, probabilityPct, expectedCloseDate, ownerUserId, null);
+    }
+}
 

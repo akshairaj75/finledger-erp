@@ -65,7 +65,7 @@ public class AuditLogController {
         Instant toInstant = to != null ? to.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant() : null;
 
         Page<AuditLog> page = auditLogRepository.searchLogs(companyId, entityFilter, userId, fromInstant, toInstant, pageable);
-        Map<Long, String> userNames = userRepository.findAll().stream()
+        Map<Long, String> userNames = userRepository.findByCompanyId(companyId, Pageable.unpaged()).getContent().stream()
                 .collect(Collectors.toMap(User::getId, User::getFullName, (a, b) -> a));
 
         Page<AuditLogDto> dtoPage = page.map(a -> new AuditLogDto(

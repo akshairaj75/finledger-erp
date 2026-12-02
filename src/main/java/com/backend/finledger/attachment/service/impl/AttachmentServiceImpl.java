@@ -91,16 +91,7 @@ public class AttachmentServiceImpl implements AttachmentService {
         }
 
         String normalizedType = entityType.trim().toUpperCase();
-
-        // If attaching to an expense, verify expense belongs to company, access scope, and is not voided
-        if ("EXPENSE".equals(normalizedType)) {
-            Expense expense = expenseRepository.findByCompanyIdAndId(companyId, entityId)
-                    .orElseThrow(() -> new BusinessException("EXPENSE_NOT_FOUND", "Expense not found with id: " + entityId));
-            assertExpenseAttachmentAccess(expense);
-            if (expense.getStatus() == ExpenseStatus.VOID) {
-                throw new BusinessException("INVALID_STATUS", "Cannot attach files to a voided expense.");
-            }
-        }
+        validateParentForUpload(companyId, normalizedType, entityId);
 
         String storageKey = fileStorageService.store(companyId, normalizedType, entityId, file);
 
@@ -152,44 +143,133 @@ public class AttachmentServiceImpl implements AttachmentService {
         String entityType = attachment.getEntityType() != null ? attachment.getEntityType().trim().toUpperCase() : "";
         Long entityId = attachment.getEntityId();
 
-        // Enforce: "Remove (draft documents only)" across all stateful entity types
-        if ("EXPENSE".equals(entityType)) {
-            Expense expense = expenseRepository.findByCompanyIdAndId(companyId, entityId).orElse(null);
-            if (expense != null) {
+        // Enforce: "Remove (draft documents only)" strictly across all stateful/immutable entity types
+        switch (entityType) {
+            case "EXPENSE" -> {
+                Expense expense = expenseRepository.findByCompanyIdAndId(companyId, entityId)
+                        .orElseThrow(() -> new BusinessException("ATTACHMENT_LOCKED", "Parent expense not found; attachment cannot be deleted."));
                 assertExpenseAttachmentAccess(expense);
                 if (expense.getStatus() != ExpenseStatus.DRAFT) {
                     throw new BusinessException("ATTACHMENT_LOCKED", "Attachments can only be deleted for draft documents.");
                 }
             }
-        } else if ("INVOICE".equals(entityType) && invoiceRepository != null) {
-            Invoice invoice = invoiceRepository.findByCompanyIdAndId(companyId, entityId).orElse(null);
-            if (invoice != null && invoice.getStatus() != InvoiceStatus.DRAFT) {
-                throw new BusinessException("ATTACHMENT_LOCKED", "Attachments can only be deleted for draft documents.");
+            case "INVOICE" -> {
+                if (invoiceRepository != null) {
+                    Invoice invoice = invoiceRepository.findByCompanyIdAndId(companyId, entityId)
+                            .orElseThrow(() -> new BusinessException("ATTACHMENT_LOCKED", "Parent invoice not found; attachment cannot be deleted."));
+                    if (invoice.getStatus() != InvoiceStatus.DRAFT) {
+                        throw new BusinessException("ATTACHMENT_LOCKED", "Attachments can only be deleted for draft documents.");
+                    }
+                }
             }
-        } else if ("BILL".equals(entityType) && billRepository != null) {
-            Bill bill = billRepository.findByCompanyIdAndId(companyId, entityId).orElse(null);
-            if (bill != null && bill.getStatus() != BillStatus.DRAFT) {
-                throw new BusinessException("ATTACHMENT_LOCKED", "Attachments can only be deleted for draft documents.");
+            case "BILL" -> {
+                if (billRepository != null) {
+                    Bill bill = billRepository.findByCompanyIdAndId(companyId, entityId)
+                            .orElseThrow(() -> new BusinessException("ATTACHMENT_LOCKED", "Parent bill not found; attachment cannot be deleted."));
+                    if (bill.getStatus() != BillStatus.DRAFT) {
+                        throw new BusinessException("ATTACHMENT_LOCKED", "Attachments can only be deleted for draft documents.");
+                    }
+                }
             }
-        } else if ("QUOTATION".equals(entityType) && quotationRepository != null) {
-            Quotation quotation = quotationRepository.findByCompanyIdAndId(companyId, entityId).orElse(null);
-            if (quotation != null && quotation.getStatus() != QuotationStatus.DRAFT) {
-                throw new BusinessException("ATTACHMENT_LOCKED", "Attachments can only be deleted for draft documents.");
+            case "QUOTATION" -> {
+                if (quotationRepository != null) {
+                    Quotation quotation = quotationRepository.findByCompanyIdAndId(companyId, entityId)
+                            .orElseThrow(() -> new BusinessException("ATTACHMENT_LOCKED", "Parent quotation not found; attachment cannot be deleted."));
+                    if (quotation.getStatus() != QuotationStatus.DRAFT) {
+                        throw new BusinessException("ATTACHMENT_LOCKED", "Attachments can only be deleted for draft documents.");
+                    }
+                }
             }
-        } else if (("JOURNAL".equals(entityType) || "JOURNAL_ENTRY".equals(entityType)) && journalEntryRepository != null) {
-            JournalEntry journalEntry = journalEntryRepository.findByCompanyIdAndId(companyId, entityId).orElse(null);
-            if (journalEntry != null && journalEntry.getStatus() != JournalStatus.DRAFT) {
-                throw new BusinessException("ATTACHMENT_LOCKED", "Attachments can only be deleted for draft documents.");
+            case "JOURNAL", "JOURNAL_ENTRY" -> {
+                if (journalEntryRepository != null) {
+                    JournalEntry journalEntry = journalEntryRepository.findByCompanyIdAndId(companyId, entityId)
+                            .orElseThrow(() -> new BusinessException("ATTACHMENT_LOCKED", "Parent journal entry not found; attachment cannot be deleted."));
+                    if (journalEntry.getStatus() != JournalStatus.DRAFT) {
+                        throw new BusinessException("ATTACHMENT_LOCKED", "Attachments can only be deleted for draft documents.");
+                    }
+                }
             }
-        } else if (("STOCK_ADJUSTMENT".equals(entityType) || "ADJUSTMENT".equals(entityType)) && stockAdjustmentRepository != null) {
-            StockAdjustment adjustment = stockAdjustmentRepository.findByCompanyIdAndId(companyId, entityId).orElse(null);
-            if (adjustment != null && adjustment.getStatus() != AdjustmentStatus.DRAFT) {
-                throw new BusinessException("ATTACHMENT_LOCKED", "Attachments can only be deleted for draft documents.");
+            case "STOCK_ADJUSTMENT", "ADJUSTMENT" -> {
+                if (stockAdjustmentRepository != null) {
+                    StockAdjustment adjustment = stockAdjustmentRepository.findByCompanyIdAndId(companyId, entityId)
+                            .orElseThrow(() -> new BusinessException("ATTACHMENT_LOCKED", "Parent stock adjustment not found; attachment cannot be deleted."));
+                    if (adjustment.getStatus() != AdjustmentStatus.DRAFT) {
+                        throw new BusinessException("ATTACHMENT_LOCKED", "Attachments can only be deleted for draft documents.");
+                    }
+                }
             }
+            case "RECEIPT", "PAYMENT", "STOCK_TRANSFER", "TRANSFER" ->
+                    throw new BusinessException("ATTACHMENT_LOCKED", "Attachments cannot be deleted for posted or immutable document types: " + entityType);
+            case "LEAD", "OPPORTUNITY", "CUSTOMER", "VENDOR", "ITEM", "COMPANY" -> {
+                // Non-stateful master/CRM records allow attachment removal by authorized users
+            }
+            default -> throw new BusinessException("ATTACHMENT_LOCKED", "Attachments cannot be deleted for unknown entity type: " + entityType);
         }
 
         fileStorageService.delete(attachment.getStorageKey());
         attachmentRepository.delete(attachment);
+    }
+
+    private void validateParentForUpload(Long companyId, String normalizedType, Long entityId) {
+        switch (normalizedType) {
+            case "EXPENSE" -> {
+                Expense expense = expenseRepository.findByCompanyIdAndId(companyId, entityId)
+                        .orElseThrow(() -> new BusinessException("EXPENSE_NOT_FOUND", "Expense not found with id: " + entityId));
+                assertExpenseAttachmentAccess(expense);
+                if (expense.getStatus() == ExpenseStatus.VOID) {
+                    throw new BusinessException("INVALID_STATUS", "Cannot attach files to a voided expense.");
+                }
+            }
+            case "INVOICE" -> {
+                if (invoiceRepository != null) {
+                    Invoice invoice = invoiceRepository.findByCompanyIdAndId(companyId, entityId)
+                            .orElseThrow(() -> new BusinessException("INVOICE_NOT_FOUND", "Invoice not found with id: " + entityId));
+                    if (invoice.getStatus() == InvoiceStatus.VOID) {
+                        throw new BusinessException("INVALID_STATUS", "Cannot attach files to a voided invoice.");
+                    }
+                }
+            }
+            case "BILL" -> {
+                if (billRepository != null) {
+                    Bill bill = billRepository.findByCompanyIdAndId(companyId, entityId)
+                            .orElseThrow(() -> new BusinessException("BILL_NOT_FOUND", "Bill not found with id: " + entityId));
+                    if (bill.getStatus() == BillStatus.VOID) {
+                        throw new BusinessException("INVALID_STATUS", "Cannot attach files to a voided bill.");
+                    }
+                }
+            }
+            case "QUOTATION" -> {
+                if (quotationRepository != null) {
+                    Quotation quotation = quotationRepository.findByCompanyIdAndId(companyId, entityId)
+                            .orElseThrow(() -> new BusinessException("QUOTATION_NOT_FOUND", "Quotation not found with id: " + entityId));
+                    if (quotation.getStatus() == QuotationStatus.REJECTED || quotation.getStatus() == QuotationStatus.EXPIRED) {
+                        throw new BusinessException("INVALID_STATUS", "Cannot attach files to a " + quotation.getStatus() + " quotation.");
+                    }
+                }
+            }
+            case "JOURNAL", "JOURNAL_ENTRY" -> {
+                if (journalEntryRepository != null) {
+                    JournalEntry je = journalEntryRepository.findByCompanyIdAndId(companyId, entityId)
+                            .orElseThrow(() -> new BusinessException("JOURNAL_NOT_FOUND", "Journal entry not found with id: " + entityId));
+                    if (je.getStatus() == JournalStatus.VOID) {
+                        throw new BusinessException("INVALID_STATUS", "Cannot attach files to a voided journal entry.");
+                    }
+                }
+            }
+            case "STOCK_ADJUSTMENT", "ADJUSTMENT" -> {
+                if (stockAdjustmentRepository != null) {
+                    StockAdjustment adj = stockAdjustmentRepository.findByCompanyIdAndId(companyId, entityId)
+                            .orElseThrow(() -> new BusinessException("ADJUSTMENT_NOT_FOUND", "Stock adjustment not found with id: " + entityId));
+                    if (adj.getStatus() == AdjustmentStatus.VOID) {
+                        throw new BusinessException("INVALID_STATUS", "Cannot attach files to a voided stock adjustment.");
+                    }
+                }
+            }
+            case "LEAD", "OPPORTUNITY", "CUSTOMER", "VENDOR", "ITEM", "COMPANY", "RECEIPT", "PAYMENT", "STOCK_TRANSFER", "TRANSFER" -> {
+                // Valid entity types
+            }
+            default -> throw new BusinessException("INVALID_ENTITY_TYPE", "Unsupported attachment entity type: " + normalizedType);
+        }
     }
 
     @Override

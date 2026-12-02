@@ -86,7 +86,12 @@ public class ReimbursementServiceImpl implements ReimbursementService {
                         "Expense " + exp.getExpenseNo() + " cannot be reimbursed in status: " + exp.getStatus());
             }
 
-            totalAmount = totalAmount.add(exp.getTotal());
+            BigDecimal rate = (exp.getExchangeRate() != null && exp.getExchangeRate().compareTo(BigDecimal.ZERO) > 0)
+                    ? exp.getExchangeRate() : BigDecimal.ONE;
+            BigDecimal baseExpTotal = (exp.getTotal() != null ? exp.getTotal() : BigDecimal.ZERO)
+                    .multiply(rate).setScale(2, java.math.RoundingMode.HALF_UP);
+
+            totalAmount = totalAmount.add(baseExpTotal);
             expenseNumbers.add(exp.getExpenseNo());
             settledIds.add(exp.getId());
         }

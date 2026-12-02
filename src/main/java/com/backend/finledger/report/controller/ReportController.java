@@ -124,7 +124,7 @@ public class ReportController {
     }
 
     @GetMapping("/{type}/export")
-    @PreAuthorize("hasAuthority('REPORT_VIEW')")
+    @PreAuthorize("hasAnyAuthority('REPORT_VIEW','LEDGER_VIEW','INVOICE_VIEW','BILL_VIEW','ITEM_VIEW','CRM_VIEW_ALL','EXPENSE_APPROVE')")
     public ResponseEntity<byte[]> exportReport(
             @PathVariable String type,
             @RequestParam(defaultValue = "pdf") String format,

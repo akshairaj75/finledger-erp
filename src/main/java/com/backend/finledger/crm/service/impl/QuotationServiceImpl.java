@@ -473,8 +473,8 @@ public class QuotationServiceImpl implements QuotationService {
             }
 
             List<String[]> metaRows = List.of(
-                    new String[]{"Quote Date", quotation.getQuoteDate().format(DateTimeFormatter.ISO_DATE)},
-                    new String[]{"Valid Until", quotation.getValidUntil().format(DateTimeFormatter.ISO_DATE)},
+                    new String[]{"Quote Date", FinLedgerPdfTheme.fmtDate(quotation.getQuoteDate())},
+                    new String[]{"Valid Until", FinLedgerPdfTheme.fmtDate(quotation.getValidUntil())},
                     new String[]{"Currency", quotation.getCurrencyCode()},
                     new String[]{"Status", quotation.getStatus().name()}
             );
@@ -505,11 +505,20 @@ public class QuotationServiceImpl implements QuotationService {
             document.add(table);
 
             String ccy = quotation.getCurrencyCode();
-            PdfBillingHelper.addTotalsCard(document, List.of(
-                    new PdfBillingHelper.TotalsRow("Subtotal (Net)", FinLedgerPdfTheme.fmtMoney(quotation.getSubtotal()) + " " + ccy, false, false),
-                    new PdfBillingHelper.TotalsRow("VAT Total", FinLedgerPdfTheme.fmtMoney(quotation.getTaxTotal()) + " " + ccy, false, false),
-                    new PdfBillingHelper.TotalsRow("Grand Total", FinLedgerPdfTheme.fmtMoney(quotation.getTotal()) + " " + ccy, true, true)
-            ));
+            BigDecimal grossSubtotal = quotation.getSubtotal() != null ? quotation.getSubtotal() : BigDecimal.ZERO;
+            BigDecimal taxTotal = quotation.getTaxTotal() != null ? quotation.getTaxTotal() : BigDecimal.ZERO;
+            BigDecimal grandTotal = quotation.getTotal() != null ? quotation.getTotal() : BigDecimal.ZERO;
+            // Derive discount from grossSubtotal + taxTotal - grandTotal (Quotation entity stores gross subtotal)
+            BigDecimal discountTotal = grossSubtotal.add(taxTotal).subtract(grandTotal);
+
+            List<PdfBillingHelper.TotalsRow> totalRows = new ArrayList<>();
+            totalRows.add(new PdfBillingHelper.TotalsRow("Subtotal", FinLedgerPdfTheme.fmtMoney(grossSubtotal) + " " + ccy, false, false));
+            if (discountTotal.compareTo(new BigDecimal("0.005")) > 0) {
+                totalRows.add(new PdfBillingHelper.TotalsRow("Discount", "-" + FinLedgerPdfTheme.fmtMoney(discountTotal) + " " + ccy, false, false));
+            }
+            totalRows.add(new PdfBillingHelper.TotalsRow("VAT Total", FinLedgerPdfTheme.fmtMoney(taxTotal) + " " + ccy, false, false));
+            totalRows.add(new PdfBillingHelper.TotalsRow("Grand Total", FinLedgerPdfTheme.fmtMoney(grandTotal) + " " + ccy, true, true));
+            PdfBillingHelper.addTotalsCard(document, totalRows);
 
             document.close();
             return baos.toByteArray();

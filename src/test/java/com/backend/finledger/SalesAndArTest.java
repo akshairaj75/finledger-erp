@@ -567,9 +567,9 @@ class SalesAndArTest {
         assertEquals(new BigDecimal("500.00"), restoredInv.getBalanceDue());
         assertEquals(new BigDecimal("0.00"), restoredInv.getAmountPaid());
 
-        // Original receipt journal should be marked VOID
+        // Original receipt journal remains POSTED alongside its POSTED reversal so net GL balance is 0.00
         JournalEntry origJournal = journalEntryRepository.findById(receipt.journalEntryId()).orElseThrow();
-        assertEquals(JournalStatus.VOID, origJournal.getStatus());
+        assertEquals(JournalStatus.POSTED, origJournal.getStatus());
     }
 
     @Test
@@ -617,9 +617,9 @@ class SalesAndArTest {
         assertEquals(InvoiceStatus.VOID, voided.status());
         assertEquals(new BigDecimal("0.00"), voided.balanceDue());
 
-        // The invoice journal entry should be marked VOID
+        // The invoice journal entry remains POSTED alongside its POSTED reversal so net GL balance is 0.00
         JournalEntry journal = journalEntryRepository.findById(inv.journalEntryId()).orElseThrow();
-        assertEquals(JournalStatus.VOID, journal.getStatus());
+        assertEquals(JournalStatus.POSTED, journal.getStatus());
     }
 
     @Test

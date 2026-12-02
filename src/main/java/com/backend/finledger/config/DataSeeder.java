@@ -61,6 +61,9 @@ public class DataSeeder implements ApplicationRunner {
     private final ExpenseCategoryRepository expenseCategoryRepository;
     private final PasswordEncoder passwordEncoder;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.core.env.Environment environment;
+
     public DataSeeder(
             CurrencyRepository currencyRepository,
             CompanyRepository companyRepository,
@@ -102,7 +105,9 @@ public class DataSeeder implements ApplicationRunner {
         Map<String, Permission> permissions = seedPermissions();
         Company defaultCompany = seedDefaultCompany();
         Map<String, Role> roles = seedDefaultRoles(defaultCompany, permissions);
-        seedAdminUser(defaultCompany, roles.get("ADMIN"));
+        if (!isProdProfile()) {
+            seedAdminUser(defaultCompany, roles.get("ADMIN"));
+        }
         seedChartOfAccounts(defaultCompany);
         seedTaxRates(defaultCompany);
         seedFiscalYearAndPeriods(defaultCompany);
@@ -348,7 +353,15 @@ public class DataSeeder implements ApplicationRunner {
         return result;
     }
 
+    private boolean isProdProfile() {
+        return environment != null && Arrays.asList(environment.getActiveProfiles()).contains("prod");
+    }
+
     private void seedAdminUser(Company company, Role adminRole) {
+        if (isProdProfile()) {
+            log.info("Skipping default admin user seeding in prod profile.");
+            return;
+        }
         if (!userRepository.existsByEmail("admin@finledger.com")) {
             User admin = new User();
             admin.setCompanyId(company.getId());

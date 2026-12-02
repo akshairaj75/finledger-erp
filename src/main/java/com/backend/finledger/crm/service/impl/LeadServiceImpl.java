@@ -294,6 +294,9 @@ public class LeadServiceImpl implements LeadService {
                 : null);
         lead.setOwnerUserId(request.ownerUserId());
         lead.setNotes(request.notes());
+        if (request.status() != null && lead.getStatus() != LeadStatus.CONVERTED) {
+            lead.setStatus(request.status());
+        }
     }
 
     private LeadDto toDto(Lead lead) {

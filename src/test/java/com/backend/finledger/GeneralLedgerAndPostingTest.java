@@ -501,9 +501,10 @@ class GeneralLedgerAndPostingTest {
         assertEquals(0, new BigDecimal("350.00").compareTo(salesLine.debit()));
         assertEquals(0, BigDecimal.ZERO.compareTo(salesLine.credit()));
 
-        // Original must be marked VOID
+        // Original must remain POSTED so original + reversal net to 0.00 in ledger queries
         JournalEntry originalInDb = journalEntryRepository.findById(original.id()).orElseThrow();
-        assertEquals(JournalStatus.VOID, originalInDb.getStatus());
+        assertEquals(JournalStatus.POSTED, originalInDb.getStatus());
+        assertTrue(journalEntryRepository.existsByCompanyIdAndReversalOfId(originalInDb.getCompanyId(), original.id()));
     }
 
     @Test
@@ -533,7 +534,7 @@ class GeneralLedgerAndPostingTest {
         // Attempting to reverse original again must fail
         BusinessException ex = assertThrows(BusinessException.class, () ->
                 postingService.reverseJournalEntry(original.id(), "Duplicate attempt"));
-        assertEquals("CANNOT_REVERSE_UNPOSTED", ex.getCode());
+        assertEquals("DUPLICATE_REVERSAL", ex.getCode());
     }
 
     @Test
