@@ -1,5 +1,6 @@
 package com.backend.finledger.ledger.controller;
 
+import com.backend.finledger.common.BusinessException;
 import com.backend.finledger.common.PageResponse;
 import com.backend.finledger.ledger.dto.CreateJournalEntryRequest;
 import com.backend.finledger.ledger.dto.JournalEntryDto;
@@ -71,6 +72,14 @@ public class JournalEntryController {
     public ResponseEntity<JournalEntryDto> reverseJournalEntry(
             @PathVariable Long id,
             @RequestBody(required = false) Map<String, String> body) {
+        JournalEntryDto entry = postingService.getJournalEntryById(id);
+        if (entry.sourceType() != null
+                && entry.sourceType() != JournalSourceType.MANUAL
+                && entry.sourceType() != JournalSourceType.OPENING
+                && entry.sourceType() != JournalSourceType.CLOSING) {
+            throw new BusinessException("SUBLEDGER_REVERSAL_BLOCKED",
+                    "Cannot reverse a " + entry.sourceType() + " journal entry directly. Please void the source document instead.");
+        }
         String reason = (body != null) ? body.get("reason") : null;
         return ResponseEntity.ok(postingService.reverseJournalEntry(id, reason));
     }
