@@ -1,8 +1,11 @@
 package com.backend.finledger.security.controller;
 
+import com.backend.finledger.company.service.CompanyOnboardingService;
 import com.backend.finledger.security.dto.*;
 import com.backend.finledger.security.service.AuthService;
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -12,8 +15,21 @@ public class AuthController {
 
     private final AuthService authService;
 
+    @Autowired(required = false)
+    private CompanyOnboardingService companyOnboardingService;
+
     public AuthController(AuthService authService) {
         this.authService = authService;
+    }
+
+    @PostMapping("/register")
+    public ResponseEntity<AuthResponse> register(@Valid @RequestBody RegisterCompanyRequest request) {
+        companyOnboardingService.registerCompany(request);
+        AuthResponse auth = authService.login(new LoginRequest(
+                request.adminEmail().trim().toLowerCase(),
+                request.password()
+        ));
+        return ResponseEntity.status(HttpStatus.CREATED).body(auth);
     }
 
     @PostMapping("/login")
