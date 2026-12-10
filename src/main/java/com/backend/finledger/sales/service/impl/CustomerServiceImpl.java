@@ -95,6 +95,11 @@ public class CustomerServiceImpl implements CustomerService {
         customer.setEmail(request.email());
         customer.setPhone(request.phone());
         customer.setBillingAddress(request.billingAddress());
+        customer.setStreetName(request.streetName());
+        customer.setBuildingNumber(request.buildingNumber());
+        customer.setDistrict(request.district());
+        customer.setCity(request.city());
+        customer.setPostalCode(request.postalCode());
         customer.setCountryCode(request.countryCode());
         customer.setCurrencyCode(request.currencyCode());
         customer.setPaymentTermsDays(request.paymentTermsDays() != null ? request.paymentTermsDays() : (short) 30);

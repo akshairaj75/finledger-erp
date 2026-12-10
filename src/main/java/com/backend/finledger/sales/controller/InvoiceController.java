@@ -7,7 +7,10 @@ import com.backend.finledger.sales.dto.InvoiceRequest;
 import com.backend.finledger.sales.entity.InvoiceDocType;
 import com.backend.finledger.sales.entity.InvoiceStatus;
 import com.backend.finledger.sales.service.InvoiceService;
+import com.backend.finledger.security.CurrentUser;
+import com.finledger.zatca.service.ZatcaInvoiceSubmissionService;
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Pageable;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpHeaders;
@@ -17,6 +20,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 
 @RestController
@@ -24,9 +28,17 @@ import java.time.LocalDate;
 public class InvoiceController {
 
     private final InvoiceService invoiceService;
+    private final ZatcaInvoiceSubmissionService zatcaSubmissionService;
+
+    @Autowired
+    public InvoiceController(InvoiceService invoiceService,
+                             ZatcaInvoiceSubmissionService zatcaSubmissionService) {
+        this.invoiceService = invoiceService;
+        this.zatcaSubmissionService = zatcaSubmissionService;
+    }
 
     public InvoiceController(InvoiceService invoiceService) {
-        this.invoiceService = invoiceService;
+        this(invoiceService, null);
     }
 
     @PostMapping
@@ -85,6 +97,23 @@ public class InvoiceController {
         headers.setContentType(MediaType.APPLICATION_PDF);
         headers.setContentDispositionFormData("inline", "invoice-" + id + ".pdf");
         return new ResponseEntity<>(pdfBytes, headers, HttpStatus.OK);
+    }
+
+    @PostMapping("/{id}/zatca-submit")
+    @PreAuthorize("hasAuthority('INVOICE_SEND')")
+    public ResponseEntity<InvoiceDto> submitToZatca(@PathVariable Long id) {
+        zatcaSubmissionService.submitInvoice(CurrentUser.getCompanyId(), id);
+        return ResponseEntity.ok(invoiceService.getInvoiceById(id));
+    }
+
+    @GetMapping("/{id}/zatca-xml")
+    @PreAuthorize("hasAuthority('INVOICE_VIEW')")
+    public ResponseEntity<byte[]> downloadZatcaXml(@PathVariable Long id) {
+        String xml = zatcaSubmissionService.getInvoiceXml(CurrentUser.getCompanyId(), id);
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_XML);
+        headers.setContentDispositionFormData("attachment", "invoice-" + id + "-zatca.xml");
+        return new ResponseEntity<>(xml.getBytes(StandardCharsets.UTF_8), headers, HttpStatus.OK);
     }
 }
 

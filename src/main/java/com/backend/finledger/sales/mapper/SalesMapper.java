@@ -19,11 +19,6 @@ public interface SalesMapper {
     @Mapping(target = "updatedAt", ignore = true)
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
-    @Mapping(target = "streetName", ignore = true)
-    @Mapping(target = "buildingNumber", ignore = true)
-    @Mapping(target = "district", ignore = true)
-    @Mapping(target = "city", ignore = true)
-    @Mapping(target = "postalCode", ignore = true)
     Customer toCustomerEntity(CustomerRequest request);
 
     InvoiceLineDto toInvoiceLineDto(InvoiceLine line);

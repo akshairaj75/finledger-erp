@@ -23,14 +23,21 @@ public record CompanyUpdateRequest(
     String phone,
     Boolean isActive,
     Boolean allowNegativeStock,
-    Boolean removeLogo
+    Boolean removeLogo,
+    String crNumber,
+    String streetName,
+    String buildingNumber,
+    String district,
+    String city,
+    String postalCode
 ) {
     public CompanyUpdateRequest(
             String legalName, String trn, String countryCode, String baseCurrency,
             Byte fiscalYearStartMonth, String address, String email, String phone,
             Boolean isActive) {
         this(legalName, trn, countryCode, baseCurrency, fiscalYearStartMonth,
-                address, email, phone, isActive, false, false);
+                address, email, phone, isActive, false, false,
+                null, null, null, null, null, null);
     }
 
     public CompanyUpdateRequest(
@@ -38,6 +45,16 @@ public record CompanyUpdateRequest(
             Byte fiscalYearStartMonth, String address, String email, String phone,
             Boolean isActive, Boolean allowNegativeStock) {
         this(legalName, trn, countryCode, baseCurrency, fiscalYearStartMonth,
-                address, email, phone, isActive, allowNegativeStock, false);
+                address, email, phone, isActive, allowNegativeStock, false,
+                null, null, null, null, null, null);
+    }
+
+    public CompanyUpdateRequest(
+            String legalName, String trn, String countryCode, String baseCurrency,
+            Byte fiscalYearStartMonth, String address, String email, String phone,
+            Boolean isActive, Boolean allowNegativeStock, Boolean removeLogo) {
+        this(legalName, trn, countryCode, baseCurrency, fiscalYearStartMonth,
+                address, email, phone, isActive, allowNegativeStock, removeLogo,
+                null, null, null, null, null, null);
     }
 }

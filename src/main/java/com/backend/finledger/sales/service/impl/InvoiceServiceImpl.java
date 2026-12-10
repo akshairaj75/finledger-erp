@@ -43,9 +43,16 @@ import com.backend.finledger.security.CurrentUser;
 import com.backend.finledger.tax.entity.TaxRate;
 import com.backend.finledger.tax.repository.TaxRateRepository;
 import com.backend.finledger.tax.service.TaxCalculator;
+import com.google.zxing.BarcodeFormat;
+import com.google.zxing.client.j2se.MatrixToImageWriter;
+import com.google.zxing.common.BitMatrix;
+import com.google.zxing.qrcode.QRCodeWriter;
 import com.lowagie.text.Document;
 import com.lowagie.text.Element;
+import com.lowagie.text.Image;
 import com.lowagie.text.PageSize;
+import com.lowagie.text.Phrase;
+import com.lowagie.text.pdf.PdfPCell;
 import com.lowagie.text.pdf.PdfPTable;
 import com.lowagie.text.pdf.PdfWriter;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -667,10 +674,44 @@ public class InvoiceServiceImpl implements InvoiceService {
 
             PdfBillingHelper.addNotesBox(document, "NOTES & TERMS", invoice.getNotes());
 
+            if (invoice.getZatcaQrCode() != null && !invoice.getZatcaQrCode().isBlank()) {
+                addZatcaQrBlock(document, invoice.getZatcaQrCode());
+            }
+
             document.close();
             return baos.toByteArray();
         } catch (Exception ex) {
             throw new BusinessException("PDF_GENERATION_FAILED", "Failed to generate invoice PDF: " + ex.getMessage());
+        }
+    }
+
+    private void addZatcaQrBlock(Document document, String qrPayload) {
+        try (ByteArrayOutputStream qrOut = new ByteArrayOutputStream()) {
+            QRCodeWriter writer = new QRCodeWriter();
+            BitMatrix matrix = writer.encode(qrPayload, BarcodeFormat.QR_CODE, 160, 160);
+            MatrixToImageWriter.writeToStream(matrix, "PNG", qrOut);
+
+            Image qrImage = Image.getInstance(qrOut.toByteArray());
+            qrImage.scaleToFit(90f, 90f);
+
+            PdfPTable qrTable = new PdfPTable(1);
+            qrTable.setWidthPercentage(100);
+            qrTable.setSpacingBefore(10f);
+
+            PdfPCell labelCell = new PdfPCell(new Phrase("ZATCA Phase 2 E-Invoice QR", FinLedgerPdfTheme.FONT_META));
+            labelCell.setBorder(0);
+            labelCell.setHorizontalAlignment(Element.ALIGN_RIGHT);
+            qrTable.addCell(labelCell);
+
+            PdfPCell imgCell = new PdfPCell(qrImage, false);
+            imgCell.setBorder(0);
+            imgCell.setHorizontalAlignment(Element.ALIGN_RIGHT);
+            imgCell.setPaddingTop(4f);
+            qrTable.addCell(imgCell);
+
+            document.add(qrTable);
+        } catch (Exception ex) {
+            log.warn("Failed to render ZATCA QR code on invoice PDF: {}", ex.getMessage());
         }
     }
 
