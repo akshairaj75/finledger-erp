@@ -43,6 +43,12 @@ public class TaxRate extends BaseEntity {
     @Column(name = "is_active", nullable = false)
     private Boolean isActive = true;
 
+    @Column(name = "zatca_exemption_code", length = 20)
+    private String zatcaExemptionCode;
+
+    @Column(name = "zatca_exemption_reason", length = 255)
+    private String zatcaExemptionReason;
+
     public TaxRate() {}
 
     public TaxRate(Long companyId, String code, String name, BigDecimal rate, TaxType taxType) {
@@ -124,6 +130,22 @@ public class TaxRate extends BaseEntity {
 
     public void setIsActive(Boolean active) {
         isActive = active;
+    }
+
+    public String getZatcaExemptionCode() {
+        return zatcaExemptionCode;
+    }
+
+    public void setZatcaExemptionCode(String zatcaExemptionCode) {
+        this.zatcaExemptionCode = zatcaExemptionCode;
+    }
+
+    public String getZatcaExemptionReason() {
+        return zatcaExemptionReason;
+    }
+
+    public void setZatcaExemptionReason(String zatcaExemptionReason) {
+        this.zatcaExemptionReason = zatcaExemptionReason;
     }
 }
 

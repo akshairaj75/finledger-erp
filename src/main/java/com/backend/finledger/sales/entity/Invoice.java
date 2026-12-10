@@ -1,9 +1,11 @@
 package com.backend.finledger.sales.entity;
 
 import com.backend.finledger.common.BaseEntity;
+import com.backend.finledger.zatca.entity.ZatcaStatus;
 import jakarta.persistence.*;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -76,6 +78,34 @@ public class Invoice extends BaseEntity {
 
     @Column(name = "journal_entry_id")
     private Long journalEntryId;
+
+    @Column(name = "zatca_uuid", length = 36)
+    private String zatcaUuid;
+
+    @Column(name = "zatca_icv")
+    private Long zatcaIcv;
+
+    @Column(name = "zatca_hash", columnDefinition = "TEXT")
+    private String zatcaHash;
+
+    @Column(name = "zatca_prev_hash", columnDefinition = "TEXT")
+    private String zatcaPrevHash;
+
+    @Column(name = "zatca_qr_code", columnDefinition = "TEXT")
+    private String zatcaQrCode;
+
+    @Column(name = "zatca_signed_xml", columnDefinition = "MEDIUMTEXT")
+    private String zatcaSignedXml;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "zatca_status", length = 30, nullable = false)
+    private ZatcaStatus zatcaStatus = ZatcaStatus.NOT_SUBMITTED;
+
+    @Column(name = "zatca_error", columnDefinition = "TEXT")
+    private String zatcaError;
+
+    @Column(name = "zatca_submitted_at")
+    private Instant zatcaSubmittedAt;
 
     @OneToMany(mappedBy = "invoice", cascade = CascadeType.ALL, orphanRemoval = true)
     @OrderBy("lineNo ASC")
@@ -266,6 +296,78 @@ public class Invoice extends BaseEntity {
 
     public void setLines(List<InvoiceLine> lines) {
         this.lines = lines;
+    }
+
+    public String getZatcaUuid() {
+        return zatcaUuid;
+    }
+
+    public void setZatcaUuid(String zatcaUuid) {
+        this.zatcaUuid = zatcaUuid;
+    }
+
+    public Long getZatcaIcv() {
+        return zatcaIcv;
+    }
+
+    public void setZatcaIcv(Long zatcaIcv) {
+        this.zatcaIcv = zatcaIcv;
+    }
+
+    public String getZatcaHash() {
+        return zatcaHash;
+    }
+
+    public void setZatcaHash(String zatcaHash) {
+        this.zatcaHash = zatcaHash;
+    }
+
+    public String getZatcaPrevHash() {
+        return zatcaPrevHash;
+    }
+
+    public void setZatcaPrevHash(String zatcaPrevHash) {
+        this.zatcaPrevHash = zatcaPrevHash;
+    }
+
+    public String getZatcaQrCode() {
+        return zatcaQrCode;
+    }
+
+    public void setZatcaQrCode(String zatcaQrCode) {
+        this.zatcaQrCode = zatcaQrCode;
+    }
+
+    public String getZatcaSignedXml() {
+        return zatcaSignedXml;
+    }
+
+    public void setZatcaSignedXml(String zatcaSignedXml) {
+        this.zatcaSignedXml = zatcaSignedXml;
+    }
+
+    public ZatcaStatus getZatcaStatus() {
+        return zatcaStatus;
+    }
+
+    public void setZatcaStatus(ZatcaStatus zatcaStatus) {
+        this.zatcaStatus = zatcaStatus;
+    }
+
+    public String getZatcaError() {
+        return zatcaError;
+    }
+
+    public void setZatcaError(String zatcaError) {
+        this.zatcaError = zatcaError;
+    }
+
+    public Instant getZatcaSubmittedAt() {
+        return zatcaSubmittedAt;
+    }
+
+    public void setZatcaSubmittedAt(Instant zatcaSubmittedAt) {
+        this.zatcaSubmittedAt = zatcaSubmittedAt;
     }
 }
 

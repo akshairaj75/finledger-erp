@@ -52,6 +52,24 @@ public class Company extends BaseEntity {
     @Column(name = "allow_negative_stock", nullable = false)
     private Boolean allowNegativeStock = false;
 
+    @Column(name = "cr_number", length = 50)
+    private String crNumber;
+
+    @Column(name = "street_name", length = 255)
+    private String streetName;
+
+    @Column(name = "building_number", length = 30)
+    private String buildingNumber;
+
+    @Column(name = "district", length = 100)
+    private String district;
+
+    @Column(name = "city", length = 100)
+    private String city;
+
+    @Column(name = "postal_code", length = 20)
+    private String postalCode;
+
     public Company() {}
 
     public Long getId() {
@@ -156,6 +174,54 @@ public class Company extends BaseEntity {
 
     public void setAllowNegativeStock(Boolean allowNegativeStock) {
         this.allowNegativeStock = allowNegativeStock;
+    }
+
+    public String getCrNumber() {
+        return crNumber;
+    }
+
+    public void setCrNumber(String crNumber) {
+        this.crNumber = crNumber;
+    }
+
+    public String getStreetName() {
+        return streetName;
+    }
+
+    public void setStreetName(String streetName) {
+        this.streetName = streetName;
+    }
+
+    public String getBuildingNumber() {
+        return buildingNumber;
+    }
+
+    public void setBuildingNumber(String buildingNumber) {
+        this.buildingNumber = buildingNumber;
+    }
+
+    public String getDistrict() {
+        return district;
+    }
+
+    public void setDistrict(String district) {
+        this.district = district;
+    }
+
+    public String getCity() {
+        return city;
+    }
+
+    public void setCity(String city) {
+        this.city = city;
+    }
+
+    public String getPostalCode() {
+        return postalCode;
+    }
+
+    public void setPostalCode(String postalCode) {
+        this.postalCode = postalCode;
     }
 }
 
