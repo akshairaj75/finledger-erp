@@ -15,6 +15,7 @@ import com.backend.finledger.zatca.crypto.ZatcaCryptoUtil;
 import com.backend.finledger.zatca.csr.ZatcaCsrService;
 import com.backend.finledger.zatca.entity.ZatcaConfig;
 import com.backend.finledger.zatca.entity.ZatcaEnvironment;
+import com.backend.finledger.zatca.qr.ZatcaTlvQrGenerator;
 import com.backend.finledger.zatca.repository.ZatcaConfigRepository;
 import com.backend.finledger.zatca.signing.ZatcaXmlSigner;
 import com.backend.finledger.zatca.xml.ZatcaUblXmlBuilder;
@@ -30,6 +31,8 @@ import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -49,6 +52,7 @@ public class ZatcaOnboardingService {
     private final ZatcaCsrService csrService;
     private final ZatcaUblXmlBuilder xmlBuilder;
     private final ZatcaXmlSigner xmlSigner;
+    private final ZatcaTlvQrGenerator qrGenerator;
     private final ZatcaApiClient apiClient;
 
     public record ZatcaStatusResponse(
@@ -67,6 +71,7 @@ public class ZatcaOnboardingService {
             ZatcaCsrService csrService,
             ZatcaUblXmlBuilder xmlBuilder,
             ZatcaXmlSigner xmlSigner,
+            ZatcaTlvQrGenerator qrGenerator,
             ZatcaApiClient apiClient
     ) {
         this.configRepository = configRepository;
@@ -76,6 +81,7 @@ public class ZatcaOnboardingService {
         this.csrService = csrService;
         this.xmlBuilder = xmlBuilder;
         this.xmlSigner = xmlSigner;
+        this.qrGenerator = qrGenerator;
         this.apiClient = apiClient;
     }
 
@@ -166,8 +172,31 @@ public class ZatcaOnboardingService {
                 ZatcaXmlSigner.SignedXmlResult signed = xmlSigner.signXml(
                         xml, csrResult.keyPair().getPrivate(), cert);
 
+                boolean isSimplified = customer.getTrn() == null || customer.getTrn().isBlank();
+                String timestampIso = DateTimeFormatter.ISO_INSTANT.format(Instant.now().atOffset(ZoneOffset.UTC));
+                byte[] pubKeyBytes = cert != null ? cert.getPublicKey().getEncoded() : csrResult.keyPair().getPublic().getEncoded();
+                byte[] caSigBytes = cert != null ? cert.getSignature() : new byte[0];
+
+                String qrBase64 = qrGenerator.generateQrBase64(new ZatcaTlvQrGenerator.TlvQrInput(
+                        company.getLegalName(),
+                        company.getTrn() != null && !company.getTrn().isBlank() ? company.getTrn() : "399999999900003",
+                        timestampIso,
+                        "115.00",
+                        "15.00",
+                        signed.invoiceHashBase64(),
+                        signed.signatureBase64(),
+                        pubKeyBytes,
+                        caSigBytes,
+                        isSimplified
+                ));
+
+                String signedXmlWithQr = xmlSigner.embedQrCode(signed.signedXml(), qrBase64);
+                if (signedXmlWithQr.contains("QR_PLACEHOLDER")) {
+                    throw new IllegalStateException("ZATCA XML still contains QR_PLACEHOLDER before submission");
+                }
+
                 String xmlBase64 = Base64.getEncoder().encodeToString(
-                        signed.signedXml().getBytes(StandardCharsets.UTF_8));
+                        signedXmlWithQr.getBytes(StandardCharsets.UTF_8));
                 ZatcaSubmissionResult res = apiClient.submitComplianceInvoice(
                         env,
                         config.getComplianceCsid(),

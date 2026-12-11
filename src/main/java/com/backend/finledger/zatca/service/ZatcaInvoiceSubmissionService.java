@@ -106,6 +106,8 @@ public class ZatcaInvoiceSubmissionService {
             return invoice;
         }
 
+        validateLineDescriptions(invoice);
+
         ZatcaConfig config = configRepository.findByCompanyIdForUpdate(companyId)
                 .orElseThrow(() -> new BusinessException("ZATCA_NOT_ONBOARDED",
                         "Company is not onboarded with ZATCA"));
@@ -157,13 +159,16 @@ public class ZatcaInvoiceSubmissionService {
                 scale2(invoice.getTotal()),
                 scale2(invoice.getTaxTotal()),
                 signed.invoiceHashBase64(),
-                signed.signatureBytes(),
+                signed.signatureBase64(),
                 pubKeyBytes,
                 caSigBytes,
                 !isStandardB2B
         ));
 
         String signedXmlWithQr = xmlSigner.embedQrCode(signed.signedXml(), localQr);
+        if (signedXmlWithQr.contains("QR_PLACEHOLDER")) {
+            throw new IllegalStateException("ZATCA XML still contains QR_PLACEHOLDER before submission");
+        }
         String xmlBase64 = Base64.getEncoder().encodeToString(signedXmlWithQr.getBytes(StandardCharsets.UTF_8));
 
         ZatcaEnvironment env = config.getEnvironment() != null ? config.getEnvironment() : ZatcaEnvironment.SANDBOX;
@@ -272,5 +277,23 @@ public class ZatcaInvoiceSubmissionService {
 
     private static String scale2(BigDecimal val) {
         return (val != null ? val : BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP).toPlainString();
+    }
+
+    private static void validateLineDescriptions(Invoice invoice) {
+        if (invoice.getLines() == null || invoice.getLines().isEmpty()) {
+            return;
+        }
+        int idx = 1;
+        for (var line : invoice.getLines()) {
+            String desc = line.getDescription() != null ? line.getDescription().trim() : "";
+            if (desc.length() < 3 || desc.length() > 1000) {
+                int lineNo = line.getLineNo() != null ? line.getLineNo() : idx;
+                throw new BusinessException("ZATCA_INVALID_LINE_DESCRIPTION",
+                        "ZATCA BR-KSA-F-06-C19: Line #" + lineNo
+                                + " item description/name must be between 3 and 1000 characters (got "
+                                + desc.length() + ").");
+            }
+            idx++;
+        }
     }
 }

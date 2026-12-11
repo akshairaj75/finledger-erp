@@ -22,7 +22,7 @@ public class ZatcaTlvQrGenerator {
             String invoiceTotalWithVat,
             String vatTotal,
             String xmlHashBase64,
-            byte[] ecdsaSignature,
+            String ecdsaSignatureBase64,
             byte[] ecdsaPublicKey,
             byte[] zatcaCaSignature,
             boolean simplifiedInvoice
@@ -40,7 +40,7 @@ public class ZatcaTlvQrGenerator {
         writeUtf8Tag(out, 4, input.invoiceTotalWithVat());
         writeUtf8Tag(out, 5, input.vatTotal());
         writeUtf8Tag(out, 6, input.xmlHashBase64());
-        writeBytesTag(out, 7, input.ecdsaSignature());
+        writeUtf8Tag(out, 7, input.ecdsaSignatureBase64() != null ? input.ecdsaSignatureBase64().trim() : "");
         writeBytesTag(out, 8, input.ecdsaPublicKey());
 
         if (input.simplifiedInvoice() && input.zatcaCaSignature() != null && input.zatcaCaSignature().length > 0) {

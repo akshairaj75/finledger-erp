@@ -3,7 +3,7 @@ package com.backend.finledger.zatca.csr;
 import com.backend.finledger.company.entity.Company;
 import com.backend.finledger.zatca.entity.ZatcaEnvironment;
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
-import org.bouncycastle.asn1.DERUTF8String;
+import org.bouncycastle.asn1.DERPrintableString;
 import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x500.X500NameBuilder;
@@ -19,6 +19,8 @@ import org.bouncycastle.pkcs.PKCS10CertificationRequest;
 import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequestBuilder;
 import org.bouncycastle.util.io.pem.PemObject;
 import org.bouncycastle.util.io.pem.PemWriter;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.io.StringWriter;
@@ -38,6 +40,8 @@ import java.util.UUID;
  */
 @Service
 public class ZatcaCsrService {
+
+    private static final Logger log = LoggerFactory.getLogger(ZatcaCsrService.class);
 
     public static final ASN1ObjectIdentifier CERT_TEMPLATE_OID =
             new ASN1ObjectIdentifier("1.3.6.1.4.1.311.20.2");
@@ -90,7 +94,7 @@ public class ZatcaCsrService {
     public CsrGenerationResult generateCsr(Company company, ZatcaEnvironment environment) {
         KeyPair keyPair = generateSecp256k1KeyPair();
         String egsSerial = "1-FinLedger|2-ERP|3-" + UUID.randomUUID();
-        String vatTrn = nonBlankOrDefault(company.getTrn(), "300000000000003");
+        String vatTrn = nonBlankOrDefault(company.getTrn(), "399999999900003");
         String orgName = nonBlankOrDefault(company.getLegalName(), "FinLedger Company");
         String orgUnit = nonBlankOrDefault(company.getCode(), "MAIN");
         String commonName = orgUnit + "-" + vatTrn;
@@ -106,15 +110,15 @@ public class ZatcaCsrService {
                     .build();
 
             X500Name sanDirName = new X500NameBuilder(BCStyle.INSTANCE)
-                    .addRDN(BCStyle.SERIALNUMBER, egsSerial)
-                    .addRDN(BCStyle.UID, vatTrn)
-                    .addRDN(BCStyle.T, "1100")
-                    .addRDN(REGISTERED_ADDRESS_OID, registeredAddress)
-                    .addRDN(BCStyle.BUSINESS_CATEGORY, businessCategory)
+                    .addRDN(new ASN1ObjectIdentifier("2.5.4.4"), egsSerial)
+                    .addRDN(new ASN1ObjectIdentifier("0.9.2342.19200300.100.1.1"), vatTrn)
+                    .addRDN(new ASN1ObjectIdentifier("2.5.4.12"), "1100")
+                    .addRDN(new ASN1ObjectIdentifier("2.5.4.26"), registeredAddress)
+                    .addRDN(new ASN1ObjectIdentifier("2.5.4.15"), businessCategory)
                     .build();
 
             ExtensionsGenerator extGen = new ExtensionsGenerator();
-            extGen.addExtension(CERT_TEMPLATE_OID, false, new DERUTF8String(resolveTemplateName(environment)));
+            extGen.addExtension(CERT_TEMPLATE_OID, false, new DERPrintableString(resolveTemplateName(environment)));
             extGen.addExtension(
                     Extension.subjectAlternativeName,
                     false,
@@ -131,6 +135,7 @@ public class ZatcaCsrService {
 
             PKCS10CertificationRequest csr = csrBuilder.build(signer);
             String csrPem = toPem(csr.getEncoded());
+            log.info("Generated ZATCA CSR PEM for environment {}:\n{}", environment, csrPem);
             String csrBase64 = Base64.getEncoder().encodeToString(csrPem.getBytes(StandardCharsets.UTF_8));
             String privateKeyBase64 = Base64.getEncoder().encodeToString(keyPair.getPrivate().getEncoded());
 

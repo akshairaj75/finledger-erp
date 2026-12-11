@@ -1,9 +1,12 @@
 package com.backend.finledger.zatca.client;
 
+import com.backend.finledger.common.BusinessException;
 import com.backend.finledger.zatca.config.ZatcaProperties;
 import com.backend.finledger.zatca.entity.ZatcaEnvironment;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
@@ -22,6 +25,8 @@ import java.util.Map;
 @Service
 public class ZatcaApiClient {
 
+    private static final Logger log = LoggerFactory.getLogger(ZatcaApiClient.class);
+
     private final ZatcaProperties properties;
     private final ObjectMapper objectMapper;
     private final RestClient restClient;
@@ -37,6 +42,7 @@ public class ZatcaApiClient {
         this.properties = properties;
         this.objectMapper = new ObjectMapper();
         this.restClient = RestClient.builder()
+                .defaultHeader("Accept", MediaType.APPLICATION_JSON_VALUE)
                 .defaultHeader("Accept-Version", "V2")
                 .defaultHeader("Accept-Language", "en")
                 .defaultHeader("Content-Type", MediaType.APPLICATION_JSON_VALUE)
@@ -45,14 +51,22 @@ public class ZatcaApiClient {
 
     public CsidResponse requestComplianceCsid(ZatcaEnvironment env, String otp, String csrBase64) {
         String url = properties.resolveBaseUrl(env) + "/compliance";
-        String body = restClient.post()
-                .uri(url)
-                .header("OTP", otp)
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("csr", csrBase64))
-                .retrieve()
-                .body(String.class);
-        return parseCsidResponse(body);
+        try {
+            String body = restClient.post()
+                    .uri(url)
+                    .header("OTP", otp)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("csr", csrBase64))
+                    .retrieve()
+                    .body(String.class);
+            return parseCsidResponse(body);
+        } catch (RestClientResponseException ex) {
+            String errBody = ex.getResponseBodyAsString();
+            log.warn("ZATCA API error on POST {} -> status={}, body={}", url, ex.getStatusCode(), errBody);
+            throw new BusinessException("ZATCA_COMPLIANCE_ERROR",
+                    "ZATCA /compliance failed (" + ex.getStatusCode() + "): "
+                            + (errBody != null && !errBody.isBlank() ? errBody : ex.getMessage()));
+        }
     }
 
     public ZatcaSubmissionResult submitComplianceInvoice(
@@ -75,14 +89,22 @@ public class ZatcaApiClient {
             String complianceRequestId
     ) {
         String url = properties.resolveBaseUrl(env) + "/production/csids";
-        String body = restClient.post()
-                .uri(url)
-                .header("Authorization", basicAuth(complianceCsid, complianceSecret))
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("compliance_request_id", complianceRequestId))
-                .retrieve()
-                .body(String.class);
-        return parseCsidResponse(body);
+        try {
+            String body = restClient.post()
+                    .uri(url)
+                    .header("Authorization", basicAuth(complianceCsid, complianceSecret))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("compliance_request_id", complianceRequestId))
+                    .retrieve()
+                    .body(String.class);
+            return parseCsidResponse(body);
+        } catch (RestClientResponseException ex) {
+            String errBody = ex.getResponseBodyAsString();
+            log.warn("ZATCA API error on POST {} -> status={}, body={}", url, ex.getStatusCode(), errBody);
+            throw new BusinessException("ZATCA_PRODUCTION_CSID_ERROR",
+                    "ZATCA /production/csids failed (" + ex.getStatusCode() + "): "
+                            + (errBody != null && !errBody.isBlank() ? errBody : ex.getMessage()));
+        }
     }
 
     public ZatcaSubmissionResult clearStandardInvoice(
@@ -172,6 +194,7 @@ public class ZatcaApiClient {
             return parseSubmissionResponse(responseBody);
         } catch (RestClientResponseException ex) {
             String errBody = ex.getResponseBodyAsString();
+            log.warn("ZATCA API error on POST {} -> status={}, body={}", url, ex.getStatusCode(), errBody);
             if (errBody != null && !errBody.isBlank()) {
                 return parseSubmissionResponse(errBody);
             }

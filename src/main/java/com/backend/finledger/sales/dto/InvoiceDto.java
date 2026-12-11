@@ -36,20 +36,5 @@ public record InvoiceDto(
         ZatcaStatus zatcaStatus,
         String zatcaError,
         String zatcaQrCode
-) {
-    public InvoiceDto(
-            Long id, Long companyId, String invoiceNo, InvoiceDocType docType,
-            Long customerId, String customerName, String customerCode,
-            LocalDate invoiceDate, LocalDate dueDate, String currencyCode,
-            BigDecimal exchangeRate, BigDecimal subtotal, BigDecimal discountTotal,
-            BigDecimal taxTotal, BigDecimal total, BigDecimal amountPaid,
-            BigDecimal balanceDue, InvoiceStatus status, String notes,
-            Long quotationId, Long salespersonUserId, Long journalEntryId,
-            List<InvoiceLineDto> lines) {
-        this(id, companyId, invoiceNo, docType, customerId, customerName, customerCode,
-                invoiceDate, dueDate, currencyCode, exchangeRate, subtotal, discountTotal,
-                taxTotal, total, amountPaid, balanceDue, status, notes, quotationId,
-                salespersonUserId, journalEntryId, lines, null, ZatcaStatus.NOT_SUBMITTED, null, null);
-    }
-}
+) {}
 

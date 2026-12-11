@@ -18,10 +18,14 @@ import com.backend.finledger.zatca.xml.ZatcaUblXmlBuilder;
 import com.backend.finledger.zatca.xml.ZatcaUblXmlBuilder.ZatcaInvoiceTypeCode;
 
 import org.bouncycastle.asn1.ASN1OctetString;
+import org.bouncycastle.asn1.ASN1Primitive;
+import org.bouncycastle.asn1.DERPrintableString;
 import org.bouncycastle.asn1.pkcs.Attribute;
 import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers;
+import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x509.Extension;
 import org.bouncycastle.asn1.x509.Extensions;
+import org.bouncycastle.asn1.x509.GeneralNames;
 import org.bouncycastle.pkcs.PKCS10CertificationRequest;
 import org.junit.jupiter.api.Test;
 
@@ -88,10 +92,17 @@ class ZatcaPhase2UnitTest {
 
         Extension templateExt = exts.getExtension(ZatcaCsrService.CERT_TEMPLATE_OID);
         assertNotNull(templateExt);
-        assertTrue(new String(ASN1OctetString.getInstance(templateExt.getExtnValue()).getOctets(),
-                StandardCharsets.UTF_8).contains("TSTZATCA-Code-Signing"));
+        ASN1Primitive templateAsn1 = ASN1Primitive.fromByteArray(
+                ASN1OctetString.getInstance(templateExt.getExtnValue()).getOctets());
+        assertInstanceOf(DERPrintableString.class, templateAsn1);
+        assertEquals("TSTZATCA-Code-Signing", ((DERPrintableString) templateAsn1).getString());
 
-        assertNotNull(exts.getExtension(Extension.subjectAlternativeName));
+        Extension sanExt = exts.getExtension(Extension.subjectAlternativeName);
+        assertNotNull(sanExt);
+        GeneralNames sanNames = GeneralNames.getInstance(sanExt.getParsedValue());
+        X500Name sanDirName = X500Name.getInstance(sanNames.getNames()[0].getName());
+        assertTrue(sanDirName.getRDNs(new org.bouncycastle.asn1.ASN1ObjectIdentifier("2.5.4.4")).length > 0,
+                "SAN must contain SN under OID 2.5.4.4 (surname)");
 
         assertEquals("PREZATCA-Code-Signing", ZatcaCsrService.resolveTemplateName(ZatcaEnvironment.SIMULATION));
         assertEquals("ZATCA-Code-Signing", ZatcaCsrService.resolveTemplateName(ZatcaEnvironment.PRODUCTION));
@@ -101,7 +112,7 @@ class ZatcaPhase2UnitTest {
     void tlvQrGeneratorHandlesArabicUtf8AndTags1To9() {
         ZatcaTlvQrGenerator generator = new ZatcaTlvQrGenerator();
         String arabicSeller = "شركة فينليدجر للتجارة";
-        byte[] dummySig = new byte[]{0x30, 0x44, 0x02, 0x20, 0x01, 0x02};
+        String dummySigB64 = "MEQCIA==";
         byte[] dummyPub = new byte[]{0x04, 0x11, 0x22, 0x33};
         byte[] dummyCaSig = new byte[]{0x30, 0x45, 0x02, 0x21, 0x09, 0x08};
 
@@ -112,7 +123,7 @@ class ZatcaPhase2UnitTest {
                 "115.00",
                 "15.00",
                 "NWZlY2ViNjZmZmM4NmYzOGQ5NTI3ODZjNmQ2OTZjNzljMmRiYzIzOWRkNGU5MWI0NjcyOWQ3M2EyN2ZiNTdlOQ==",
-                dummySig,
+                dummySigB64,
                 dummyPub,
                 dummyCaSig,
                 true
@@ -128,14 +139,14 @@ class ZatcaPhase2UnitTest {
         assertEquals("300000000000003", new String(decoded.get(2), StandardCharsets.UTF_8));
         assertEquals("115.00", new String(decoded.get(4), StandardCharsets.UTF_8));
         assertEquals("15.00", new String(decoded.get(5), StandardCharsets.UTF_8));
-        assertArrayEquals(dummySig, decoded.get(7));
+        assertEquals(dummySigB64, new String(decoded.get(7), StandardCharsets.UTF_8));
         assertArrayEquals(dummyPub, decoded.get(8));
         assertArrayEquals(dummyCaSig, decoded.get(9));
 
         // Standard B2B omits Tag 9
         ZatcaTlvQrGenerator.TlvQrInput standardInput = new ZatcaTlvQrGenerator.TlvQrInput(
                 arabicSeller, "300000000000003", "2026-12-10T10:30:00Z",
-                "115.00", "15.00", "abc=", dummySig, dummyPub, dummyCaSig, false
+                "115.00", "15.00", "abc=", dummySigB64, dummyPub, dummyCaSig, false
         );
         Map<Integer, byte[]> decodedStd = generator.decodeTlv(generator.generateQrBase64(standardInput));
         assertEquals(8, decodedStd.size());
@@ -237,14 +248,36 @@ class ZatcaPhase2UnitTest {
         String xml383 = builder.buildInvoiceXml(inv, ZatcaInvoiceTypeCode.DEBIT_NOTE, company, b2bCustomer, rates, 3L, ZatcaConfig.INITIAL_PIH);
         assertTrue(xml383.contains("<cbc:InvoiceTypeCode name=\"0100000\">383</cbc:InvoiceTypeCode>"));
 
-        // Verify C14N 1.1 hash & secp256k1 XML signing
+        // Verify C14N 1.1 hash & secp256k1 XML signing + QR embedding (Standard & Simplified)
         ZatcaCsrService csrService = new ZatcaCsrService();
         KeyPair kp = csrService.generateSecp256k1KeyPair();
         ZatcaXmlSigner signer = new ZatcaXmlSigner();
+        ZatcaTlvQrGenerator qrGen = new ZatcaTlvQrGenerator();
+
         ZatcaXmlSigner.SignedXmlResult signed = signer.signXml(xml388, kp.getPrivate(), null);
         assertNotNull(signed.invoiceHashBase64());
         assertFalse(signed.invoiceHashBase64().isBlank());
         assertTrue(signed.signedXml().contains("ds:SignatureValue"));
         assertTrue(signed.signedXml().contains("xades:SignedProperties"));
+
+        String stdQr = qrGen.generateQrBase64(new ZatcaTlvQrGenerator.TlvQrInput(
+                "FinLedger Co", "300000000000003", "2026-12-11T10:00:00Z",
+                "415.00", "15.00", signed.invoiceHashBase64(),
+                signed.signatureBase64(), kp.getPublic().getEncoded(), new byte[0], false));
+        String stdXmlWithQr = signer.embedQrCode(signed.signedXml(), stdQr);
+        assertFalse(stdXmlWithQr.contains("QR_PLACEHOLDER"));
+        assertTrue(stdXmlWithQr.contains(stdQr));
+        String tag7Utf8 = new String(qrGen.decodeTlv(stdQr).get(7), StandardCharsets.UTF_8);
+        assertEquals(signed.signatureBase64(), tag7Utf8);
+        assertTrue(stdXmlWithQr.contains("<ds:SignatureValue>" + tag7Utf8 + "</ds:SignatureValue>"));
+
+        ZatcaXmlSigner.SignedXmlResult signedSimp = signer.signXml(xml381, kp.getPrivate(), null);
+        String simpQr = qrGen.generateQrBase64(new ZatcaTlvQrGenerator.TlvQrInput(
+                "FinLedger Co", "300000000000003", "2026-12-11T10:00:00Z",
+                "415.00", "15.00", signedSimp.invoiceHashBase64(),
+                signedSimp.signatureBase64(), kp.getPublic().getEncoded(), new byte[]{0x01, 0x02}, true));
+        String simpXmlWithQr = signer.embedQrCode(signedSimp.signedXml(), simpQr);
+        assertFalse(simpXmlWithQr.contains("QR_PLACEHOLDER"));
+        assertTrue(simpXmlWithQr.contains(simpQr));
     }
 }

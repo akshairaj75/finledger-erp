@@ -843,7 +843,11 @@ public class InvoiceServiceImpl implements InvoiceService {
                 dto.quotationId(),
                 dto.salespersonUserId(),
                 dto.journalEntryId(),
-                lineDtos
+                lineDtos,
+                dto.zatcaUuid(),
+                dto.zatcaStatus(),
+                dto.zatcaError(),
+                dto.zatcaQrCode()
         );
     }
 }
