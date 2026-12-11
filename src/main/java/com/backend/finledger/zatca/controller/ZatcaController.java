@@ -1,8 +1,9 @@
-package com.finledger.zatca.controller;
+package com.backend.finledger.zatca.controller;
 
 import com.backend.finledger.security.CurrentUser;
-import com.finledger.zatca.service.ZatcaOnboardingService;
-import com.finledger.zatca.service.ZatcaOnboardingService.ZatcaStatusResponse;
+import com.backend.finledger.zatca.service.ZatcaOnboardingService;
+import com.backend.finledger.zatca.service.ZatcaOnboardingService.ZatcaStatusResponse;
+
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 

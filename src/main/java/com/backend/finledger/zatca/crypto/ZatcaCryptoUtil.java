@@ -1,4 +1,4 @@
-package com.finledger.zatca.crypto;
+package com.backend.finledger.zatca.crypto;
 
 import com.backend.finledger.zatca.config.ZatcaProperties;
 import org.springframework.stereotype.Component;

@@ -8,7 +8,8 @@ import com.backend.finledger.sales.entity.InvoiceDocType;
 import com.backend.finledger.sales.entity.InvoiceStatus;
 import com.backend.finledger.sales.service.InvoiceService;
 import com.backend.finledger.security.CurrentUser;
-import com.finledger.zatca.service.ZatcaInvoiceSubmissionService;
+import com.backend.finledger.zatca.service.ZatcaInvoiceSubmissionService;
+
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Pageable;

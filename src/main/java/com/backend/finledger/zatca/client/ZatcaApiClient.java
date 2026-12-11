@@ -1,4 +1,4 @@
-package com.finledger.zatca.client;
+package com.backend.finledger.zatca.client;
 
 import com.backend.finledger.zatca.config.ZatcaProperties;
 import com.backend.finledger.zatca.entity.ZatcaEnvironment;

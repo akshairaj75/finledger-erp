@@ -1,4 +1,4 @@
-package com.finledger.zatca.xml;
+package com.backend.finledger.zatca.xml;
 
 import com.backend.finledger.company.entity.Company;
 import com.backend.finledger.sales.entity.Customer;

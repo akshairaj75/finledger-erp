@@ -1,4 +1,4 @@
-package com.finledger.zatca.qr;
+package com.backend.finledger.zatca.qr;
 
 import org.springframework.stereotype.Service;
 
