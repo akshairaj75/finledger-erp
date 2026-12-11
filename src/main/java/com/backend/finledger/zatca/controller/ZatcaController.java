@@ -29,6 +29,13 @@ public class ZatcaController {
         return ResponseEntity.ok(onboardingService.onboard(companyId, otp));
     }
 
+    @PostMapping("/renew")
+    public ResponseEntity<ZatcaStatusResponse> renew(@RequestBody OnboardRequest request) {
+        Long companyId = CurrentUser.getCompanyId();
+        String otp = request != null ? request.otp() : null;
+        return ResponseEntity.ok(onboardingService.renewCsid(companyId, otp));
+    }
+
     @GetMapping("/status")
     public ResponseEntity<ZatcaStatusResponse> status() {
         Long companyId = CurrentUser.getCompanyId();

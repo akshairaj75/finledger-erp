@@ -107,6 +107,33 @@ public class ZatcaApiClient {
         }
     }
 
+    public CsidResponse renewProductionCsid(
+            ZatcaEnvironment env,
+            String currentProductionCsid,
+            String currentProductionSecret,
+            String otp,
+            String newCsrBase64
+    ) {
+        String url = properties.resolveBaseUrl(env) + "/production/csids";
+        try {
+            String body = restClient.patch()
+                    .uri(url)
+                    .header("Authorization", basicAuth(currentProductionCsid, currentProductionSecret))
+                    .header("OTP", otp)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("csr", newCsrBase64))
+                    .retrieve()
+                    .body(String.class);
+            return parseCsidResponse(body);
+        } catch (RestClientResponseException ex) {
+            String errBody = ex.getResponseBodyAsString();
+            log.warn("ZATCA API error on PATCH {} -> status={}, body={}", url, ex.getStatusCode(), errBody);
+            throw new BusinessException("ZATCA_RENEW_CSID_ERROR",
+                    "ZATCA PATCH /production/csids failed (" + ex.getStatusCode() + "): "
+                            + (errBody != null && !errBody.isBlank() ? errBody : ex.getMessage()));
+        }
+    }
+
     public ZatcaSubmissionResult clearStandardInvoice(
             ZatcaEnvironment env,
             String productionCsid,

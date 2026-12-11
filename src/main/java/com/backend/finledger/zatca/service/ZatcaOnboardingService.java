@@ -60,7 +60,9 @@ public class ZatcaOnboardingService {
             boolean complianceOnboarded,
             boolean productionOnboarded,
             Long icvCounter,
-            Instant onboardedAt
+            Instant onboardedAt,
+            Instant csidExpiresAt,
+            boolean expiringSoon
     ) {}
 
     public ZatcaOnboardingService(
@@ -137,8 +139,48 @@ public class ZatcaOnboardingService {
                         false,
                         false,
                         0L,
-                        null
+                        null,
+                        null,
+                        false
                 ));
+    }
+
+    @Transactional
+    public ZatcaStatusResponse renewCsid(Long companyId, String otp) {
+        if (otp == null || otp.isBlank()) {
+            throw new BusinessException("ZATCA_OTP_REQUIRED", "ZATCA OTP is required for CSID renewal");
+        }
+        ZatcaConfig config = configRepository.findByCompanyIdForUpdate(companyId)
+                .orElseThrow(() -> new BusinessException("ZATCA_NOT_ONBOARDED",
+                        "Company is not onboarded with ZATCA"));
+        if (config.getProductionCsid() == null || config.getProductionCsid().isBlank()
+                || config.getProductionSecret() == null || config.getProductionSecret().isBlank()) {
+            throw new BusinessException("ZATCA_NOT_ONBOARDED",
+                    "Production CSID is missing; complete initial onboarding first");
+        }
+        Company company = companyRepository.findById(companyId)
+                .orElseThrow(() -> new BusinessException("COMPANY_NOT_FOUND", "Company not found: " + companyId));
+
+        ZatcaEnvironment env = config.getEnvironment() != null ? config.getEnvironment() : properties.getEnvironment();
+        ZatcaCsrService.CsrGenerationResult csrResult = csrService.generateCsr(company, env);
+
+        ZatcaApiClient.CsidResponse renewed = apiClient.renewProductionCsid(
+                env,
+                config.getProductionCsid(),
+                config.getProductionSecret(),
+                otp.trim(),
+                csrResult.csrBase64()
+        );
+
+        config.setCsr(csrResult.csrPem());
+        config.setPrivateKeyEncrypted(cryptoUtil.encrypt(csrResult.privateKeyBase64()));
+        config.setProductionCsid(renewed.binarySecurityToken());
+        config.setProductionSecret(renewed.secret());
+        config.setOnboardedAt(Instant.now());
+
+        // Preserve icvCounter and lastInvoiceHash so the hash chain continues uninterrupted.
+        ZatcaConfig saved = configRepository.save(config);
+        return toStatusResponse(saved);
     }
 
     private void runComplianceChecks(
@@ -273,12 +315,21 @@ public class ZatcaOnboardingService {
     }
 
     private ZatcaStatusResponse toStatusResponse(ZatcaConfig config) {
+        Instant expiresAt = null;
+        boolean expiringSoon = false;
+        X509Certificate prodCert = decodeCertificate(config.getProductionCsid());
+        if (prodCert != null && prodCert.getNotAfter() != null) {
+            expiresAt = prodCert.getNotAfter().toInstant();
+            expiringSoon = expiresAt.isBefore(Instant.now().plusSeconds(30L * 24 * 60 * 60));
+        }
         return new ZatcaStatusResponse(
                 config.getEnvironment(),
                 config.getComplianceCsid() != null && !config.getComplianceCsid().isBlank(),
                 config.getProductionCsid() != null && !config.getProductionCsid().isBlank(),
                 config.getIcvCounter(),
-                config.getOnboardedAt()
+                config.getOnboardedAt(),
+                expiresAt,
+                expiringSoon
         );
     }
 }
