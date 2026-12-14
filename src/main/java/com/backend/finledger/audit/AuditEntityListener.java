@@ -36,8 +36,8 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
-import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -67,7 +67,25 @@ public class AuditEntityListener {
     private static final Set<String> SENSITIVE_FIELDS = Set.of(
             "passwordhash", "password", "tokenhash", "secret", "accesstoken", "refreshtoken"
     );
+    private static final Set<String> IGNORED_FIELDS = Set.of(
+            "id", "version", "createdat", "updatedat", "createdby", "updatedby", "companyid"
+    );
+    private static final Set<String> EXCLUDED_ENTITIES = Set.of(
+            "AuditLog", "NumberSeries", "RefreshToken", "UserSession"
+    );
     private static final ThreadLocal<AuditAction> ACTION_OVERRIDE = new ThreadLocal<>();
+
+    private static boolean isExcluded(Object entity) {
+        if (entity == null || entity instanceof AuditLog) {
+            return true;
+        }
+        String simpleName = entity.getClass().getSimpleName();
+        int proxyIdx = simpleName.indexOf("$HibernateProxy");
+        if (proxyIdx > 0) {
+            simpleName = simpleName.substring(0, proxyIdx);
+        }
+        return EXCLUDED_ENTITIES.contains(simpleName);
+    }
 
     public static void setActionOverride(AuditAction action) {
         ACTION_OVERRIDE.set(action);
@@ -79,7 +97,7 @@ public class AuditEntityListener {
 
     @PostLoad
     public void onPostLoad(Object entity) {
-        if (entity instanceof AuditLog) {
+        if (isExcluded(entity)) {
             return;
         }
         try {
@@ -95,7 +113,7 @@ public class AuditEntityListener {
 
     @PostPersist
     public void onPostPersist(Object entity) {
-        if (entity instanceof AuditLog) {
+        if (isExcluded(entity)) {
             return;
         }
         try {
@@ -111,7 +129,7 @@ public class AuditEntityListener {
 
     @PostUpdate
     public void onPostUpdate(Object entity) {
-        if (entity instanceof AuditLog) {
+        if (isExcluded(entity)) {
             return;
         }
         try {
@@ -120,11 +138,18 @@ public class AuditEntityListener {
             if (cache.isEmpty()) {
                 PRE_IMAGE_CACHE.remove();
             }
-            String newJson = toJson(entity);
+            Map<String, Object> newSnapshot = extractEntityScalarSnapshot(entity);
+            String newJson = OBJECT_MAPPER.writeValueAsString(newSnapshot);
+
+            Map<String, Object> oldSnapshot = parseSnapshotMap(oldJson);
+            if (oldSnapshot != null && oldSnapshot.equals(newSnapshot)) {
+                // Skip no-op updates where only ignored technical fields changed
+                return;
+            }
 
             AuditAction action = ACTION_OVERRIDE.get();
             if (action == null) {
-                action = detectActionFromState(entity, oldJson);
+                action = detectActionFromState(oldSnapshot, newSnapshot);
             }
 
             recordAudit(entity, action, oldJson, newJson);
@@ -138,7 +163,7 @@ public class AuditEntityListener {
 
     @PreRemove
     public void onPreRemove(Object entity) {
-        if (entity instanceof AuditLog) {
+        if (isExcluded(entity)) {
             return;
         }
         try {
@@ -154,7 +179,7 @@ public class AuditEntityListener {
 
     @PostRemove
     public void onPostRemove(Object entity) {
-        if (entity instanceof AuditLog) {
+        if (isExcluded(entity)) {
             return;
         }
         try {
@@ -173,12 +198,16 @@ public class AuditEntityListener {
         }
     }
 
-    private AuditAction detectActionFromState(Object entity, String oldJson) {
-        String currentStatus = extractStatus(entity);
-        if (currentStatus != null) {
-            return switch (currentStatus.toUpperCase()) {
+    private AuditAction detectActionFromState(Map<String, Object> oldSnapshot, Map<String, Object> newSnapshot) {
+        Object oldStatusObj = oldSnapshot != null ? oldSnapshot.get("status") : null;
+        Object newStatusObj = newSnapshot != null ? newSnapshot.get("status") : null;
+        String oldStatus = oldStatusObj != null ? oldStatusObj.toString().trim().toUpperCase(Locale.ROOT) : null;
+        String newStatus = newStatusObj != null ? newStatusObj.toString().trim().toUpperCase(Locale.ROOT) : null;
+
+        if (newStatus != null && !Objects.equals(oldStatus, newStatus)) {
+            return switch (newStatus) {
                 case "POSTED" -> AuditAction.POST;
-                case "VOID" -> AuditAction.VOID;
+                case "VOID", "VOIDED" -> AuditAction.VOID;
                 case "APPROVED" -> AuditAction.APPROVE;
                 case "REJECTED" -> AuditAction.REJECT;
                 case "CONVERTED" -> AuditAction.CONVERT;
@@ -186,6 +215,26 @@ public class AuditEntityListener {
             };
         }
         return AuditAction.UPDATE;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> parseSnapshotMap(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            Map<String, Object> raw = OBJECT_MAPPER.readValue(json, Map.class);
+            Map<String, Object> filtered = new LinkedHashMap<>();
+            raw.forEach((k, v) -> {
+                String lower = k.toLowerCase(Locale.ROOT);
+                if (!SENSITIVE_FIELDS.contains(lower) && !IGNORED_FIELDS.contains(lower) && v != null) {
+                    filtered.put(k, v);
+                }
+            });
+            return filtered;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private void recordAudit(Object entity, AuditAction action, String oldJson, String newJson) {
@@ -276,7 +325,8 @@ public class AuditEntityListener {
                 if (Modifier.isStatic(mod) || Modifier.isTransient(mod) || field.isSynthetic()) {
                     continue;
                 }
-                if (SENSITIVE_FIELDS.contains(field.getName().toLowerCase(Locale.ROOT))) {
+                String fieldKey = field.getName().toLowerCase(Locale.ROOT);
+                if (SENSITIVE_FIELDS.contains(fieldKey) || IGNORED_FIELDS.contains(fieldKey)) {
                     continue;
                 }
                 if (field.isAnnotationPresent(OneToMany.class)

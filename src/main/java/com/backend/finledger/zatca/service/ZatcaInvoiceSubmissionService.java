@@ -102,7 +102,9 @@ public class ZatcaInvoiceSubmissionService {
             throw new BusinessException("ZATCA_INVALID_INVOICE_STATUS",
                     "Only posted (non-draft, non-void) invoices can be submitted to ZATCA");
         }
-        if (invoice.getZatcaStatus() == ZatcaStatus.CLEARED || invoice.getZatcaStatus() == ZatcaStatus.REPORTED) {
+        if (invoice.getZatcaStatus() == ZatcaStatus.CLEARED
+                || invoice.getZatcaStatus() == ZatcaStatus.REPORTED
+                || invoice.getZatcaStatus() == ZatcaStatus.WARNING) {
             return invoice;
         }
 

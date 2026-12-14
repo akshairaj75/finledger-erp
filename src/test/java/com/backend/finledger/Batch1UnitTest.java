@@ -546,7 +546,8 @@ class Batch1UnitTest {
             return new InvoiceDto(iv.getId(), 1L, iv.getInvoiceNo(), iv.getDocType(), 2L, null, null,
                     iv.getInvoiceDate(), iv.getDueDate(), iv.getCurrencyCode(), iv.getExchangeRate(),
                     iv.getSubtotal(), BigDecimal.ZERO, iv.getTaxTotal(), iv.getTotal(),
-                    BigDecimal.ZERO, iv.getTotal(), iv.getStatus(), null, null, null, iv.getJournalEntryId(), List.of());
+                    BigDecimal.ZERO, iv.getTotal(), iv.getStatus(), null, null, null, iv.getJournalEntryId(), List.of(),
+                    iv.getZatcaUuid(), iv.getZatcaStatus(), iv.getZatcaError(), iv.getZatcaQrCode());
         });
         when(postingService.postDocument(any())).thenReturn(new JournalEntryDto(
                 801L, 1L, "JE-801", LocalDate.now(), 1L, "INV-20", "desc",
