@@ -39,8 +39,6 @@ import java.security.PrivateKey;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.time.Instant;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -125,6 +123,12 @@ public class ZatcaInvoiceSubmissionService {
         Customer customer = customerRepository.findByCompanyIdAndId(companyId, invoice.getCustomerId())
                 .orElseThrow(() -> new BusinessException("CUSTOMER_NOT_FOUND", "Customer not found"));
 
+        boolean isStandardB2B = ZatcaUblXmlBuilder.resolveIsStandardB2B(invoice, customer);
+        if (isStandardB2B && (customer.getTrn() == null || customer.getTrn().isBlank())) {
+            throw new BusinessException("ZATCA_TRN_REQUIRED",
+                    "Standard (B2B) tax invoice requires the customer to have a TRN / Tax ID.");
+        }
+
         if (invoice.getZatcaUuid() == null || invoice.getZatcaUuid().isBlank()) {
             invoice.setZatcaUuid(UUID.randomUUID().toString());
         }
@@ -145,18 +149,24 @@ public class ZatcaInvoiceSubmissionService {
         String privateKeyBase64 = cryptoUtil.decrypt(config.getPrivateKeyEncrypted());
         PrivateKey privateKey = csrService.decodePrivateKey(privateKeyBase64);
         X509Certificate prodCert = decodeCertificate(config.getProductionCsid());
+        if (prodCert == null) {
+            throw new BusinessException("ZATCA_INVALID_CSID",
+                    "Production CSID certificate could not be decoded; re-onboard or renew CSID");
+        }
 
         ZatcaXmlSigner.SignedXmlResult signed = xmlSigner.signXml(rawXml, privateKey, prodCert);
         invoice.setZatcaHash(signed.invoiceHashBase64());
 
-        boolean isStandardB2B = customer.getTrn() != null && !customer.getTrn().isBlank();
-        String timestampIso = DateTimeFormatter.ISO_INSTANT.format(Instant.now().atOffset(ZoneOffset.UTC));
-        byte[] pubKeyBytes = prodCert != null ? prodCert.getPublicKey().getEncoded() : new byte[0];
-        byte[] caSigBytes = prodCert != null ? prodCert.getSignature() : new byte[0];
+        String timestampIso = ZatcaUblXmlBuilder.extractIssueTimestamp(rawXml);
+        byte[] pubKeyBytes = prodCert.getPublicKey().getEncoded();
+        byte[] caSigBytes = prodCert.getSignature();
+        String sellerVat = (company.getTrn() != null && !company.getTrn().isBlank())
+                ? company.getTrn().trim()
+                : ZatcaUblXmlBuilder.DEFAULT_SANDBOX_TRN;
 
         String localQr = qrGenerator.generateQrBase64(new ZatcaTlvQrGenerator.TlvQrInput(
                 company.getLegalName(),
-                company.getTrn(),
+                sellerVat,
                 timestampIso,
                 scale2(invoice.getTotal()),
                 scale2(invoice.getTaxTotal()),

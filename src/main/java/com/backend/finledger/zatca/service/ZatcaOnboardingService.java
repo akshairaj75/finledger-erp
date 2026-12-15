@@ -31,8 +31,6 @@ import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -215,13 +213,15 @@ public class ZatcaOnboardingService {
                         xml, csrResult.keyPair().getPrivate(), cert);
 
                 boolean isSimplified = customer.getTrn() == null || customer.getTrn().isBlank();
-                String timestampIso = DateTimeFormatter.ISO_INSTANT.format(Instant.now().atOffset(ZoneOffset.UTC));
+                String timestampIso = ZatcaUblXmlBuilder.extractIssueTimestamp(xml);
                 byte[] pubKeyBytes = cert != null ? cert.getPublicKey().getEncoded() : csrResult.keyPair().getPublic().getEncoded();
                 byte[] caSigBytes = cert != null ? cert.getSignature() : new byte[0];
 
                 String qrBase64 = qrGenerator.generateQrBase64(new ZatcaTlvQrGenerator.TlvQrInput(
                         company.getLegalName(),
-                        company.getTrn() != null && !company.getTrn().isBlank() ? company.getTrn() : "399999999900003",
+                        company.getTrn() != null && !company.getTrn().isBlank()
+                                ? company.getTrn().trim()
+                                : ZatcaUblXmlBuilder.DEFAULT_SANDBOX_TRN,
                         timestampIso,
                         "115.00",
                         "15.00",

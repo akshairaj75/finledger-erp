@@ -5,6 +5,7 @@ import com.backend.finledger.sales.entity.Customer;
 import com.backend.finledger.sales.entity.Invoice;
 import com.backend.finledger.sales.entity.InvoiceDocType;
 import com.backend.finledger.sales.entity.InvoiceLine;
+import com.backend.finledger.sales.entity.ZatcaInvoiceType;
 import com.backend.finledger.tax.entity.TaxRate;
 import com.backend.finledger.tax.entity.TaxType;
 import com.backend.finledger.zatca.config.ZatcaProperties;
@@ -23,17 +24,34 @@ import org.bouncycastle.asn1.DERPrintableString;
 import org.bouncycastle.asn1.pkcs.Attribute;
 import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers;
 import org.bouncycastle.asn1.x500.X500Name;
+import org.apache.xml.security.c14n.Canonicalizer;
 import org.bouncycastle.asn1.x509.Extension;
 import org.bouncycastle.asn1.x509.Extensions;
 import org.bouncycastle.asn1.x509.GeneralNames;
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.bouncycastle.operator.ContentSigner;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.bouncycastle.pkcs.PKCS10CertificationRequest;
 import org.junit.jupiter.api.Test;
+import org.w3c.dom.Document;
+import org.w3c.dom.NodeList;
+import org.xml.sax.InputSource;
 
+import javax.xml.parsers.DocumentBuilderFactory;
+import java.io.StringReader;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
+import java.security.MessageDigest;
+import java.security.cert.X509Certificate;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Base64;
+import java.util.Date;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 
@@ -273,11 +291,195 @@ class ZatcaPhase2UnitTest {
 
         ZatcaXmlSigner.SignedXmlResult signedSimp = signer.signXml(xml381, kp.getPrivate(), null);
         String simpQr = qrGen.generateQrBase64(new ZatcaTlvQrGenerator.TlvQrInput(
-                "FinLedger Co", "300000000000003", "2026-12-11T10:00:00Z",
+                "FinLedger Co", "300000000000003", ZatcaUblXmlBuilder.extractIssueTimestamp(xml381),
                 "415.00", "15.00", signedSimp.invoiceHashBase64(),
                 signedSimp.signatureBase64(), kp.getPublic().getEncoded(), new byte[]{0x01, 0x02}, true));
         String simpXmlWithQr = signer.embedQrCode(signedSimp.signedXml(), simpQr);
         assertFalse(simpXmlWithQr.contains("QR_PLACEHOLDER"));
         assertTrue(simpXmlWithQr.contains(simpQr));
+    }
+
+    @Test
+    void simplifiedSigningUsesZatcaXadesFormatsAndMatchesXmlTimestamp() throws Exception {
+        ZatcaCsrService csrService = new ZatcaCsrService();
+        KeyPair kp = csrService.generateSecp256k1KeyPair();
+
+        X500Name issuer = new X500Name("CN=TSZEINVOICE-SubCA-1, DC=extgazt, DC=gov, DC=local");
+        X500Name subject = new X500Name("CN=RYD01-399999999900003, OU=RYD01, O=FinLedger, C=SA");
+        ContentSigner contentSigner = new JcaContentSignerBuilder("SHA256withECDSA")
+                .setProvider(BouncyCastleProvider.PROVIDER_NAME)
+                .build(kp.getPrivate());
+        JcaX509v3CertificateBuilder certBuilder = new JcaX509v3CertificateBuilder(
+                issuer,
+                BigInteger.valueOf(123456789L),
+                Date.from(Instant.now().minusSeconds(60)),
+                Date.from(Instant.now().plusSeconds(86400)),
+                subject,
+                kp.getPublic()
+        );
+        X509Certificate cert = new JcaX509CertificateConverter()
+                .setProvider(BouncyCastleProvider.PROVIDER_NAME)
+                .getCertificate(certBuilder.build(contentSigner));
+
+        ZatcaUblXmlBuilder builder = new ZatcaUblXmlBuilder();
+        Company company = new Company();
+        company.setLegalName("FinLedger Co");
+        company.setTrn("399999999900003");
+        company.setCountryCode("SA");
+
+        Customer b2c = new Customer();
+        b2c.setName("Walk-in Customer");
+        b2c.setCountryCode("SA");
+
+        TaxRate std = new TaxRate(1L, "S15", "Standard 15%", new BigDecimal("15.00"), TaxType.STANDARD);
+        std.setId(1L);
+
+        Invoice inv = new Invoice();
+        inv.setInvoiceNo("INV-B2C-001");
+        inv.setDocType(InvoiceDocType.INVOICE);
+        inv.setInvoiceDate(LocalDate.of(2026, 12, 14));
+        inv.setCurrencyCode("SAR");
+        inv.setSubtotal(new BigDecimal("100.00"));
+        inv.setDiscountTotal(BigDecimal.ZERO);
+        inv.setTaxTotal(new BigDecimal("15.00"));
+        inv.setTotal(new BigDecimal("115.00"));
+
+        InvoiceLine line = new InvoiceLine();
+        line.setLineNo((short) 1);
+        line.setDescription("Retail Item");
+        line.setQuantity(BigDecimal.ONE);
+        line.setUnitPrice(new BigDecimal("100.00"));
+        line.setTaxRateId(1L);
+        line.setTaxAmount(new BigDecimal("15.00"));
+        line.setLineTotal(new BigDecimal("115.00"));
+        inv.setLines(List.of(line));
+
+        String rawXml = builder.buildInvoiceXml(inv, company, b2c, Map.of(1L, std), 1L, ZatcaConfig.INITIAL_PIH);
+        String xmlTimestamp = ZatcaUblXmlBuilder.extractIssueTimestamp(rawXml);
+        assertTrue(xmlTimestamp.matches("^2026-12-14T\\d{2}:\\d{2}:\\d{2}$"),
+                "QR timestamp must match IssueDate + IssueTime without fractional seconds: " + xmlTimestamp);
+
+        ZatcaXmlSigner signer = new ZatcaXmlSigner();
+        ZatcaXmlSigner.SignedXmlResult signed = signer.signXml(rawXml, kp.getPrivate(), cert);
+
+        DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+        dbf.setNamespaceAware(true);
+        Document doc = dbf.newDocumentBuilder().parse(new InputSource(new StringReader(signed.signedXml())));
+
+        NodeList signingTimes = doc.getElementsByTagNameNS("http://uri.etsi.org/01903/v1.3.2#", "SigningTime");
+        assertEquals(1, signingTimes.getLength());
+        String signingTime = signingTimes.item(0).getTextContent();
+        assertTrue(signingTime.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"),
+                "SigningTime must omit fractional seconds: " + signingTime);
+
+        String certBase64 = Base64.getEncoder().encodeToString(cert.getEncoded());
+        String expectedCertHex = HexFormat.of().formatHex(
+                MessageDigest.getInstance("SHA-256").digest(certBase64.getBytes(StandardCharsets.UTF_8)));
+        String expectedCertDigest = Base64.getEncoder().encodeToString(
+                expectedCertHex.getBytes(StandardCharsets.UTF_8));
+        assertEquals(88, expectedCertDigest.length());
+
+        NodeList certDigests = doc.getElementsByTagNameNS("http://uri.etsi.org/01903/v1.3.2#", "CertDigest");
+        assertEquals(1, certDigests.getLength());
+        String actualCertDigest = ((org.w3c.dom.Element) certDigests.item(0))
+                .getElementsByTagNameNS("http://www.w3.org/2000/09/xmldsig#", "DigestValue")
+                .item(0).getTextContent();
+        assertEquals(expectedCertDigest, actualCertDigest);
+
+        NodeList refs = doc.getElementsByTagNameNS("http://www.w3.org/2000/09/xmldsig#", "Reference");
+        assertEquals(2, refs.getLength(), "SignedInfo must include both invoiceSignedData and #xadesSignedProperties references");
+        org.w3c.dom.Element propsRef = (org.w3c.dom.Element) refs.item(1);
+        assertEquals("#xadesSignedProperties", propsRef.getAttribute("URI"));
+        assertEquals("http://www.w3.org/2000/09/xmldsig#SignatureProperties", propsRef.getAttribute("Type"));
+        String propsDigest = propsRef.getElementsByTagNameNS("http://www.w3.org/2000/09/xmldsig#", "DigestValue")
+                .item(0).getTextContent();
+        assertEquals(88, propsDigest.length());
+
+        // Verify SignedProperties digest matches Exclusive C14N with self-closed DigestMethod
+        org.w3c.dom.Element signedPropsEl = (org.w3c.dom.Element) doc
+                .getElementsByTagNameNS("http://uri.etsi.org/01903/v1.3.2#", "SignedProperties").item(0);
+        Canonicalizer excC14n = Canonicalizer.getInstance(Canonicalizer.ALGO_ID_C14N_EXCL_OMIT_COMMENTS);
+        java.io.ByteArrayOutputStream propsBaos = new java.io.ByteArrayOutputStream();
+        excC14n.canonicalizeSubtree(signedPropsEl, propsBaos);
+        String canonicalProps = propsBaos.toString(StandardCharsets.UTF_8)
+                .replace("\r\n", "\n")
+                .replace("></ds:DigestMethod>", "/>");
+        assertFalse(canonicalProps.contains("xmlns:cac"), "Exclusive C14N must not inherit UBL ancestor namespaces");
+        assertTrue(canonicalProps.contains("Algorithm=\"http://www.w3.org/2001/04/xmlenc#sha256\"/>"));
+        String expectedPropsHex = HexFormat.of().formatHex(
+                MessageDigest.getInstance("SHA-256").digest(canonicalProps.getBytes(StandardCharsets.UTF_8)));
+        String expectedPropsDigest = Base64.getEncoder().encodeToString(
+                expectedPropsHex.getBytes(StandardCharsets.UTF_8));
+        assertEquals(expectedPropsDigest, propsDigest);
+
+        // Verify ECDSA signature verifies directly over the 32-byte invoice SHA-256 digest (NONEwithECDSA)
+        java.security.Signature verifier = java.security.Signature.getInstance(
+                "NONEwithECDSA", BouncyCastleProvider.PROVIDER_NAME);
+        verifier.initVerify(cert.getPublicKey());
+        verifier.update(Base64.getDecoder().decode(signed.invoiceHashBase64()));
+        assertTrue(verifier.verify(signed.signatureBytes()));
+
+        NodeList issuerNames = doc.getElementsByTagNameNS("http://www.w3.org/2000/09/xmldsig#", "X509IssuerName");
+        assertEquals(1, issuerNames.getLength());
+        assertTrue(issuerNames.item(0).getTextContent().contains(", "),
+                "X509IssuerName should separate RDNs with comma-space");
+
+        ZatcaTlvQrGenerator qrGen = new ZatcaTlvQrGenerator();
+        String qrB64 = qrGen.generateQrBase64(new ZatcaTlvQrGenerator.TlvQrInput(
+                "FinLedger Co", "399999999900003", xmlTimestamp,
+                "115.00", "15.00", signed.invoiceHashBase64(),
+                signed.signatureBase64(), cert.getPublicKey().getEncoded(), cert.getSignature(), true));
+        assertEquals(xmlTimestamp, new String(qrGen.decodeTlv(qrB64).get(3), StandardCharsets.UTF_8));
+        String signedWithQr = signer.embedQrCode(signed.signedXml(), qrB64);
+        assertEquals(signed.invoiceHashBase64(), signer.computeInvoiceHashBase64(signedWithQr));
+    }
+
+    @Test
+    void explicitZatcaInvoiceTypeOverridesCustomerTrnFallbackInXmlBuilder() {
+        ZatcaUblXmlBuilder builder = new ZatcaUblXmlBuilder();
+        Company company = new Company();
+        company.setLegalName("FinLedger Co");
+        company.setTrn("399999999900003");
+        company.setCountryCode("SA");
+
+        Customer b2bCustomer = new Customer();
+        b2bCustomer.setName("Buyer LLC");
+        b2bCustomer.setTrn("311111111111113");
+        b2bCustomer.setCountryCode("SA");
+
+        TaxRate std = new TaxRate(1L, "S15", "Standard 15%", new BigDecimal("15.00"), TaxType.STANDARD);
+        std.setId(1L);
+
+        InvoiceLine line = new InvoiceLine();
+        line.setLineNo((short) 1);
+        line.setDescription("Item");
+        line.setQuantity(BigDecimal.ONE);
+        line.setUnitPrice(new BigDecimal("100.00"));
+        line.setTaxRateId(1L);
+        line.setTaxAmount(new BigDecimal("15.00"));
+        line.setLineTotal(new BigDecimal("115.00"));
+
+        Invoice simplifiedOverride = new Invoice();
+        simplifiedOverride.setInvoiceNo("INV-OVR-1");
+        simplifiedOverride.setDocType(InvoiceDocType.INVOICE);
+        simplifiedOverride.setZatcaInvoiceType(ZatcaInvoiceType.SIMPLIFIED);
+        simplifiedOverride.setInvoiceDate(LocalDate.of(2026, 12, 14));
+        simplifiedOverride.setCurrencyCode("SAR");
+        simplifiedOverride.setSubtotal(new BigDecimal("100.00"));
+        simplifiedOverride.setDiscountTotal(BigDecimal.ZERO);
+        simplifiedOverride.setTaxTotal(new BigDecimal("15.00"));
+        simplifiedOverride.setTotal(new BigDecimal("115.00"));
+        simplifiedOverride.setLines(List.of(line));
+
+        assertFalse(ZatcaUblXmlBuilder.resolveIsStandardB2B(simplifiedOverride, b2bCustomer));
+        String xml = builder.buildInvoiceXml(simplifiedOverride, company, b2bCustomer,
+                Map.of(1L, std), 1L, ZatcaConfig.INITIAL_PIH);
+        assertTrue(xml.contains("<cbc:InvoiceTypeCode name=\"0200000\">388</cbc:InvoiceTypeCode>"));
+
+        simplifiedOverride.setZatcaInvoiceType(ZatcaInvoiceType.STANDARD);
+        assertTrue(ZatcaUblXmlBuilder.resolveIsStandardB2B(simplifiedOverride, b2bCustomer));
+        String stdXml = builder.buildInvoiceXml(simplifiedOverride, company, b2bCustomer,
+                Map.of(1L, std), 1L, ZatcaConfig.INITIAL_PIH);
+        assertTrue(stdXml.contains("<cbc:InvoiceTypeCode name=\"0100000\">388</cbc:InvoiceTypeCode>"));
     }
 }

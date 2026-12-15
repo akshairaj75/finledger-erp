@@ -1,6 +1,7 @@
 package com.backend.finledger.sales.dto;
 
 import com.backend.finledger.sales.entity.InvoiceDocType;
+import com.backend.finledger.sales.entity.ZatcaInvoiceType;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -30,7 +31,8 @@ public record InvoiceRequest(
         @Valid
         List<InvoiceLineRequest> lines,
 
-        Boolean send
+        Boolean send,
+        ZatcaInvoiceType zatcaInvoiceType
 ) {
     public InvoiceRequest(
             InvoiceDocType docType,
@@ -43,7 +45,22 @@ public record InvoiceRequest(
             Long quotationId,
             Long salespersonUserId,
             List<InvoiceLineRequest> lines) {
-        this(docType, customerId, invoiceDate, dueDate, currencyCode, exchangeRate, notes, quotationId, salespersonUserId, lines, null);
+        this(docType, customerId, invoiceDate, dueDate, currencyCode, exchangeRate, notes, quotationId, salespersonUserId, lines, null, null);
+    }
+
+    public InvoiceRequest(
+            InvoiceDocType docType,
+            Long customerId,
+            LocalDate invoiceDate,
+            LocalDate dueDate,
+            String currencyCode,
+            BigDecimal exchangeRate,
+            String notes,
+            Long quotationId,
+            Long salespersonUserId,
+            List<InvoiceLineRequest> lines,
+            Boolean send) {
+        this(docType, customerId, invoiceDate, dueDate, currencyCode, exchangeRate, notes, quotationId, salespersonUserId, lines, send, null);
     }
 }
 

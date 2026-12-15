@@ -2,6 +2,7 @@ package com.backend.finledger.zatca.csr;
 
 import com.backend.finledger.company.entity.Company;
 import com.backend.finledger.zatca.entity.ZatcaEnvironment;
+import com.backend.finledger.zatca.xml.ZatcaUblXmlBuilder;
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
 import org.bouncycastle.asn1.DERPrintableString;
 import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers;
@@ -94,7 +95,7 @@ public class ZatcaCsrService {
     public CsrGenerationResult generateCsr(Company company, ZatcaEnvironment environment) {
         KeyPair keyPair = generateSecp256k1KeyPair();
         String egsSerial = "1-FinLedger|2-ERP|3-" + UUID.randomUUID();
-        String vatTrn = nonBlankOrDefault(company.getTrn(), "399999999900003");
+        String vatTrn = nonBlankOrDefault(company.getTrn(), ZatcaUblXmlBuilder.DEFAULT_SANDBOX_TRN);
         String orgName = nonBlankOrDefault(company.getLegalName(), "FinLedger Company");
         String orgUnit = nonBlankOrDefault(company.getCode(), "MAIN");
         String commonName = orgUnit + "-" + vatTrn;

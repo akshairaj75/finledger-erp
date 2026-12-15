@@ -31,6 +31,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.Base64;
+import java.util.HexFormat;
 
 /**
  * Canonicalizes UBL 2.1 XML using C14N 1.1 (excluding UBLExtensions, Signature, QR),
@@ -44,6 +45,8 @@ public class ZatcaXmlSigner {
     private static final String NS_SBC = "urn:oasis:names:specification:ubl:schema:xsd:SignatureBasicComponents-2";
     private static final String NS_DS = "http://www.w3.org/2000/09/xmldsig#";
     private static final String NS_XADES = "http://uri.etsi.org/01903/v1.3.2#";
+    private static final DateTimeFormatter XADES_SIGNING_TIME_FMT =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'").withZone(ZoneOffset.UTC);
 
     static {
         Init.init();
@@ -89,7 +92,7 @@ public class ZatcaXmlSigner {
             String invoiceHashBase64 = computeInvoiceHashBase64(ublXml);
             byte[] hashBytes = Base64.getDecoder().decode(invoiceHashBase64);
 
-            Signature signer = Signature.getInstance("SHA256withECDSA", BouncyCastleProvider.PROVIDER_NAME);
+            Signature signer = Signature.getInstance("NONEwithECDSA", BouncyCastleProvider.PROVIDER_NAME);
             signer.initSign(privateKey);
             signer.update(hashBytes);
             byte[] sigBytes = signer.sign();
@@ -194,9 +197,24 @@ public class ZatcaXmlSigner {
         Element refInv = appendEl(doc, signedInfo, NS_DS, "ds:Reference");
         refInv.setAttribute("Id", "invoiceSignedData");
         refInv.setAttribute("URI", "");
+
+        Element transforms = appendEl(doc, refInv, NS_DS, "ds:Transforms");
+        appendXpathTransform(doc, transforms, "not(//ancestor-or-self::ext:UBLExtensions)");
+        appendXpathTransform(doc, transforms, "not(//ancestor-or-self::cac:Signature)");
+        appendXpathTransform(doc, transforms, "not(//ancestor-or-self::cac:AdditionalDocumentReference[cbc:ID='QR'])");
+        Element c14nTransform = appendEl(doc, transforms, NS_DS, "ds:Transform");
+        c14nTransform.setAttribute("Algorithm", "http://www.w3.org/2006/12/xml-c14n11");
+
         Element digestMethod = appendEl(doc, refInv, NS_DS, "ds:DigestMethod");
         digestMethod.setAttribute("Algorithm", "http://www.w3.org/2001/04/xmlenc#sha256");
         appendTextEl(doc, refInv, NS_DS, "ds:DigestValue", invoiceHashBase64);
+
+        Element refProps = appendEl(doc, signedInfo, NS_DS, "ds:Reference");
+        refProps.setAttribute("Type", "http://www.w3.org/2000/09/xmldsig#SignatureProperties");
+        refProps.setAttribute("URI", "#xadesSignedProperties");
+        Element propsDigestMethod = appendEl(doc, refProps, NS_DS, "ds:DigestMethod");
+        propsDigestMethod.setAttribute("Algorithm", "http://www.w3.org/2001/04/xmlenc#sha256");
+        Element propsDigestValue = appendTextEl(doc, refProps, NS_DS, "ds:DigestValue", "");
 
         appendTextEl(doc, dsSig, NS_DS, "ds:SignatureValue", sigBase64);
 
@@ -216,7 +234,7 @@ public class ZatcaXmlSigner {
         signedProps.setAttribute("Id", "xadesSignedProperties");
         Element signedSigProps = appendEl(doc, signedProps, NS_XADES, "xades:SignedSignatureProperties");
         appendTextEl(doc, signedSigProps, NS_XADES, "xades:SigningTime",
-                DateTimeFormatter.ISO_INSTANT.format(Instant.now().atOffset(ZoneOffset.UTC)));
+                XADES_SIGNING_TIME_FMT.format(Instant.now()));
 
         if (certificate != null) {
             Element signingCert = appendEl(doc, signedSigProps, NS_XADES, "xades:SigningCertificate");
@@ -224,17 +242,45 @@ public class ZatcaXmlSigner {
             Element certDigest = appendEl(doc, certEl, NS_XADES, "xades:CertDigest");
             Element dm = appendEl(doc, certDigest, NS_DS, "ds:DigestMethod");
             dm.setAttribute("Algorithm", "http://www.w3.org/2001/04/xmlenc#sha256");
-            byte[] certSha256 = MessageDigest.getInstance("SHA-256").digest(certificate.getEncoded());
-            String certDigestB64 = Base64.getEncoder().encodeToString(
-                    Base64.getEncoder().encodeToString(certSha256).getBytes(StandardCharsets.UTF_8));
-            appendTextEl(doc, certDigest, NS_DS, "ds:DigestValue", certDigestB64);
+            String certBase64 = Base64.getEncoder().encodeToString(certificate.getEncoded());
+            appendTextEl(doc, certDigest, NS_DS, "ds:DigestValue",
+                    sha256HexBase64(certBase64.getBytes(StandardCharsets.UTF_8)));
 
             Element issuerSerial = appendEl(doc, certEl, NS_XADES, "xades:IssuerSerial");
             appendTextEl(doc, issuerSerial, NS_DS, "ds:X509IssuerName",
-                    certificate.getIssuerX500Principal().getName());
+                    formatIssuerName(certificate));
             appendTextEl(doc, issuerSerial, NS_DS, "ds:X509SerialNumber",
                     certificate.getSerialNumber().toString());
         }
+
+        propsDigestValue.setTextContent(computeSignedPropertiesDigest(signedProps));
+    }
+
+    private static void appendXpathTransform(Document doc, Element transforms, String xpathExpr) {
+        Element transform = appendEl(doc, transforms, NS_DS, "ds:Transform");
+        transform.setAttribute("Algorithm", "http://www.w3.org/TR/1999/REC-xpath-19991116");
+        appendTextEl(doc, transform, NS_DS, "ds:XPath", xpathExpr);
+    }
+
+    private static String computeSignedPropertiesDigest(Element signedProps) throws Exception {
+        Canonicalizer c14n = Canonicalizer.getInstance(Canonicalizer.ALGO_ID_C14N_EXCL_OMIT_COMMENTS);
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        c14n.canonicalizeSubtree(signedProps, baos);
+        String canonical = baos.toString(StandardCharsets.UTF_8)
+                .replace("\r\n", "\n")
+                .replace("></ds:DigestMethod>", "/>");
+        return sha256HexBase64(canonical.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String sha256HexBase64(byte[] input) throws Exception {
+        byte[] sha256 = MessageDigest.getInstance("SHA-256").digest(input);
+        String hex = HexFormat.of().formatHex(sha256);
+        return Base64.getEncoder().encodeToString(hex.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String formatIssuerName(X509Certificate certificate) {
+        String rfc2253 = certificate.getIssuerX500Principal().getName();
+        return rfc2253.replaceAll("(?<!\\\\),\\s*", ", ");
     }
 
     private static Document parseXml(String xml) throws Exception {

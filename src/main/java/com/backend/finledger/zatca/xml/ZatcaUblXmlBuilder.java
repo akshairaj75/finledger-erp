@@ -5,11 +5,14 @@ import com.backend.finledger.sales.entity.Customer;
 import com.backend.finledger.sales.entity.Invoice;
 import com.backend.finledger.sales.entity.InvoiceDocType;
 import com.backend.finledger.sales.entity.InvoiceLine;
+import com.backend.finledger.sales.entity.ZatcaInvoiceType;
 import com.backend.finledger.tax.entity.TaxRate;
 import com.backend.finledger.tax.entity.TaxType;
 import org.springframework.stereotype.Service;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
+import org.xml.sax.InputSource;
 
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.transform.OutputKeys;
@@ -17,11 +20,14 @@ import javax.xml.transform.Transformer;
 import javax.xml.transform.TransformerFactory;
 import javax.xml.transform.dom.DOMSource;
 import javax.xml.transform.stream.StreamResult;
+import java.io.StringReader;
 import java.io.StringWriter;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -39,6 +45,7 @@ public class ZatcaUblXmlBuilder {
     public static final String NS_CAC = "urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2";
     public static final String NS_CBC = "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2";
     public static final String NS_EXT = "urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2";
+    public static final String DEFAULT_SANDBOX_TRN = "399999999900003";
 
     public enum ZatcaInvoiceTypeCode {
         INVOICE("388"),
@@ -87,7 +94,7 @@ public class ZatcaUblXmlBuilder {
             root.setAttribute("xmlns:ext", NS_EXT);
             doc.appendChild(root);
 
-            boolean isStandardB2B = customer != null && customer.getTrn() != null && !customer.getTrn().isBlank();
+            boolean isStandardB2B = resolveIsStandardB2B(invoice, customer);
             String subType = isStandardB2B ? "0100000" : "0200000";
             String currency = nonBlank(invoice.getCurrencyCode(), "SAR");
             String uuid = nonBlank(invoice.getZatcaUuid(), UUID.randomUUID().toString());
@@ -220,11 +227,46 @@ public class ZatcaUblXmlBuilder {
         }
     }
 
+    public static boolean resolveIsStandardB2B(Invoice invoice, Customer customer) {
+        if (invoice != null && invoice.getZatcaInvoiceType() != null) {
+            return invoice.getZatcaInvoiceType() == ZatcaInvoiceType.STANDARD;
+        }
+        return customer != null && customer.getTrn() != null && !customer.getTrn().isBlank();
+    }
+
     public static ZatcaInvoiceTypeCode resolveTypeCode(Invoice invoice) {
         if (invoice != null && invoice.getDocType() == InvoiceDocType.CREDIT_NOTE) {
             return ZatcaInvoiceTypeCode.CREDIT_NOTE;
         }
         return ZatcaInvoiceTypeCode.INVOICE;
+    }
+
+    /**
+     * Extracts the combined ISO-8601 issue timestamp ({@code yyyy-MM-ddTHH:mm:ss}) from the
+     * {@code cbc:IssueDate} and {@code cbc:IssueTime} elements of a built UBL XML document
+     * so QR Tag 3 (KSA-25) matches the XML issue timestamp verbatim.
+     */
+    public static String extractIssueTimestamp(String ublXml) {
+        if (ublXml != null && !ublXml.isBlank()) {
+            try {
+                DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+                dbf.setNamespaceAware(true);
+                Document doc = dbf.newDocumentBuilder().parse(new InputSource(new StringReader(ublXml)));
+                NodeList dates = doc.getElementsByTagNameNS(NS_CBC, "IssueDate");
+                NodeList times = doc.getElementsByTagNameNS(NS_CBC, "IssueTime");
+                if (dates.getLength() > 0 && times.getLength() > 0) {
+                    String date = dates.item(0).getTextContent().trim();
+                    String time = times.item(0).getTextContent().trim();
+                    if (!date.isEmpty() && !time.isEmpty()) {
+                        return date + "T" + time;
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
+                .withZone(ZoneOffset.UTC)
+                .format(Instant.now());
     }
 
     public static String mapTaxCategoryCode(TaxType taxType) {
@@ -265,7 +307,7 @@ public class ZatcaUblXmlBuilder {
 
         Element taxSchemeWrap = appendEl(doc, party, NS_CAC, "cac:PartyTaxScheme");
         appendTextEl(doc, taxSchemeWrap, NS_CBC, "cbc:CompanyID",
-                nonBlank(company != null ? company.getTrn() : null, "300000000000003"));
+                nonBlank(company != null ? company.getTrn() : null, DEFAULT_SANDBOX_TRN));
         Element scheme = appendEl(doc, taxSchemeWrap, NS_CAC, "cac:TaxScheme");
         appendTextEl(doc, scheme, NS_CBC, "cbc:ID", "VAT");
 

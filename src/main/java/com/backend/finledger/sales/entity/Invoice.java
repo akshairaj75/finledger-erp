@@ -79,6 +79,10 @@ public class Invoice extends BaseEntity {
     @Column(name = "journal_entry_id")
     private Long journalEntryId;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "zatca_invoice_type", length = 20)
+    private ZatcaInvoiceType zatcaInvoiceType;
+
     @Column(name = "zatca_uuid", length = 36)
     private String zatcaUuid;
 
@@ -360,6 +364,14 @@ public class Invoice extends BaseEntity {
 
     public void setZatcaError(String zatcaError) {
         this.zatcaError = zatcaError;
+    }
+
+    public ZatcaInvoiceType getZatcaInvoiceType() {
+        return zatcaInvoiceType;
+    }
+
+    public void setZatcaInvoiceType(ZatcaInvoiceType zatcaInvoiceType) {
+        this.zatcaInvoiceType = zatcaInvoiceType;
     }
 
     public Instant getZatcaSubmittedAt() {

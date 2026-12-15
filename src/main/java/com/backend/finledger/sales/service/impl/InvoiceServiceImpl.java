@@ -35,6 +35,7 @@ import com.backend.finledger.sales.entity.Invoice;
 import com.backend.finledger.sales.entity.InvoiceDocType;
 import com.backend.finledger.sales.entity.InvoiceLine;
 import com.backend.finledger.sales.entity.InvoiceStatus;
+import com.backend.finledger.sales.entity.ZatcaInvoiceType;
 import com.backend.finledger.sales.mapper.SalesMapper;
 import com.backend.finledger.sales.repository.CustomerRepository;
 import com.backend.finledger.sales.repository.InvoiceRepository;
@@ -161,6 +162,7 @@ public class InvoiceServiceImpl implements InvoiceService {
         invoice.setCompanyId(companyId);
         invoice.setInvoiceNo("DRAFT-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
         invoice.setDocType(request.docType() != null ? request.docType() : InvoiceDocType.INVOICE);
+        invoice.setZatcaInvoiceType(resolveZatcaInvoiceType(request.zatcaInvoiceType(), customer));
         invoice.setCustomerId(customer.getId());
         invoice.setInvoiceDate(request.invoiceDate());
 
@@ -214,6 +216,10 @@ public class InvoiceServiceImpl implements InvoiceService {
                 .orElseThrow(() -> new BusinessException("CUSTOMER_NOT_FOUND", "Customer not found with id: " + request.customerId()));
 
         invoice.setDocType(request.docType() != null ? request.docType() : invoice.getDocType());
+        ZatcaInvoiceType requestedZatcaType = request.zatcaInvoiceType() != null
+                ? request.zatcaInvoiceType()
+                : invoice.getZatcaInvoiceType();
+        invoice.setZatcaInvoiceType(resolveZatcaInvoiceType(requestedZatcaType, customer));
         invoice.setCustomerId(customer.getId());
         invoice.setInvoiceDate(request.invoiceDate());
 
@@ -814,6 +820,18 @@ public class InvoiceServiceImpl implements InvoiceService {
                         "No exchange rate configured for " + currency + " to " + baseCurrency + " on or before " + effectiveDate));
     }
 
+    private static ZatcaInvoiceType resolveZatcaInvoiceType(ZatcaInvoiceType requested, Customer customer) {
+        boolean hasTrn = customer != null && customer.getTrn() != null && !customer.getTrn().isBlank();
+        if (requested == ZatcaInvoiceType.STANDARD && !hasTrn) {
+            throw new BusinessException("ZATCA_TRN_REQUIRED",
+                    "Standard (B2B) tax invoice requires the customer to have a TRN / Tax ID. Add a TRN on the customer or select Simplified (B2C).");
+        }
+        if (requested != null) {
+            return requested;
+        }
+        return hasTrn ? ZatcaInvoiceType.STANDARD : ZatcaInvoiceType.SIMPLIFIED;
+    }
+
     private InvoiceDto mapToDtoWithCustomer(Invoice invoice, Customer customer) {
         InvoiceDto dto = salesMapper.toInvoiceDto(invoice);
         String custName = customer != null ? customer.getName() : null;
@@ -847,7 +865,8 @@ public class InvoiceServiceImpl implements InvoiceService {
                 dto.zatcaUuid(),
                 dto.zatcaStatus(),
                 dto.zatcaError(),
-                dto.zatcaQrCode()
+                dto.zatcaQrCode(),
+                dto.zatcaInvoiceType()
         );
     }
 }
