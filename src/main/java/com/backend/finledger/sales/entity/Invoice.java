@@ -79,6 +79,18 @@ public class Invoice extends BaseEntity {
     @Column(name = "journal_entry_id")
     private Long journalEntryId;
 
+    @Column(name = "original_invoice_id")
+    private Long originalInvoiceId;
+
+    @Column(name = "original_invoice_no", length = 30)
+    private String originalInvoiceNo;
+
+    @Column(name = "return_reason", length = 500)
+    private String returnReason;
+
+    @Column(name = "restock_inventory", nullable = false)
+    private Boolean restockInventory = Boolean.TRUE;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "zatca_invoice_type", length = 20)
     private ZatcaInvoiceType zatcaInvoiceType;
@@ -380,6 +392,38 @@ public class Invoice extends BaseEntity {
 
     public void setZatcaSubmittedAt(Instant zatcaSubmittedAt) {
         this.zatcaSubmittedAt = zatcaSubmittedAt;
+    }
+
+    public Long getOriginalInvoiceId() {
+        return originalInvoiceId;
+    }
+
+    public void setOriginalInvoiceId(Long originalInvoiceId) {
+        this.originalInvoiceId = originalInvoiceId;
+    }
+
+    public String getOriginalInvoiceNo() {
+        return originalInvoiceNo;
+    }
+
+    public void setOriginalInvoiceNo(String originalInvoiceNo) {
+        this.originalInvoiceNo = originalInvoiceNo;
+    }
+
+    public String getReturnReason() {
+        return returnReason;
+    }
+
+    public void setReturnReason(String returnReason) {
+        this.returnReason = returnReason;
+    }
+
+    public Boolean getRestockInventory() {
+        return restockInventory;
+    }
+
+    public void setRestockInventory(Boolean restockInventory) {
+        this.restockInventory = restockInventory;
     }
 }
 

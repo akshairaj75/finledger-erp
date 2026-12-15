@@ -57,6 +57,9 @@ public class InvoiceLine {
     @Column(name = "cost_center_id")
     private Long costCenterId;
 
+    @Column(name = "original_invoice_line_id")
+    private Long originalInvoiceLineId;
+
     public InvoiceLine() {}
 
     public Long getId() {
@@ -177,6 +180,14 @@ public class InvoiceLine {
 
     public void setCostCenterId(Long costCenterId) {
         this.costCenterId = costCenterId;
+    }
+
+    public Long getOriginalInvoiceLineId() {
+        return originalInvoiceLineId;
+    }
+
+    public void setOriginalInvoiceLineId(Long originalInvoiceLineId) {
+        this.originalInvoiceLineId = originalInvoiceLineId;
     }
 }
 

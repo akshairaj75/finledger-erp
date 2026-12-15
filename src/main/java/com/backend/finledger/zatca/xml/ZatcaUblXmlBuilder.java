@@ -121,11 +121,12 @@ public class ZatcaUblXmlBuilder {
             appendTextEl(doc, root, NS_CBC, "cbc:DocumentCurrencyCode", currency);
             appendTextEl(doc, root, NS_CBC, "cbc:TaxCurrencyCode", "SAR");
 
-            if (typeCode == ZatcaInvoiceTypeCode.CREDIT_NOTE || typeCode == ZatcaInvoiceTypeCode.DEBIT_NOTE) {
-                Element billingRef = appendEl(doc, root, NS_CAC, "cac:BillingReference");
-                Element invDocRef = appendEl(doc, billingRef, NS_CAC, "cac:InvoiceDocumentReference");
-                appendTextEl(doc, invDocRef, NS_CBC, "cbc:ID", nonBlank(invoice.getInvoiceNo(), "REF-0001"));
-            }
+        if (typeCode == ZatcaInvoiceTypeCode.CREDIT_NOTE || typeCode == ZatcaInvoiceTypeCode.DEBIT_NOTE) {
+            Element billingRef = appendEl(doc, root, NS_CAC, "cac:BillingReference");
+            Element invDocRef = appendEl(doc, billingRef, NS_CAC, "cac:InvoiceDocumentReference");
+            String refNo = nonBlank(invoice.getOriginalInvoiceNo(), invoice.getInvoiceNo());
+            appendTextEl(doc, invDocRef, NS_CBC, "cbc:ID", nonBlank(refNo, "REF-0001"));
+        }
 
             // 3. ICV, PIH, QR AdditionalDocumentReference
             Element icvRef = appendEl(doc, root, NS_CAC, "cac:AdditionalDocumentReference");
@@ -164,8 +165,8 @@ public class ZatcaUblXmlBuilder {
             Element paymentMeans = appendEl(doc, root, NS_CAC, "cac:PaymentMeans");
             appendTextEl(doc, paymentMeans, NS_CBC, "cbc:PaymentMeansCode", "10");
             if (typeCode == ZatcaInvoiceTypeCode.CREDIT_NOTE || typeCode == ZatcaInvoiceTypeCode.DEBIT_NOTE) {
-                appendTextEl(doc, paymentMeans, NS_CBC, "cbc:InstructionNote",
-                        nonBlank(invoice.getNotes(), "Adjustment"));
+                String note = nonBlank(invoice.getReturnReason(), nonBlank(invoice.getNotes(), "Sales return / adjustment"));
+                appendTextEl(doc, paymentMeans, NS_CBC, "cbc:InstructionNote", note);
             }
 
             // 8. TaxTotal & Subtotals grouped by ZATCA tax category

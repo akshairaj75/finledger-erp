@@ -108,6 +108,12 @@ public class ZatcaInvoiceSubmissionService {
 
         validateLineDescriptions(invoice);
 
+        if (invoice.getDocType() == com.backend.finledger.sales.entity.InvoiceDocType.CREDIT_NOTE
+                && (invoice.getOriginalInvoiceNo() == null || invoice.getOriginalInvoiceNo().isBlank())) {
+            throw new BusinessException("ZATCA_BILLING_REF_REQUIRED",
+                    "Credit Note must reference an original invoice number before submitting to ZATCA.");
+        }
+
         ZatcaConfig config = configRepository.findByCompanyIdForUpdate(companyId)
                 .orElseThrow(() -> new BusinessException("ZATCA_NOT_ONBOARDED",
                         "Company is not onboarded with ZATCA"));

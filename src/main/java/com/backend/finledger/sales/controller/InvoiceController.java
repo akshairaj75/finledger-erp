@@ -4,6 +4,7 @@ import com.backend.finledger.common.PageResponse;
 import com.backend.finledger.common.VoidRequest;
 import com.backend.finledger.sales.dto.InvoiceDto;
 import com.backend.finledger.sales.dto.InvoiceRequest;
+import com.backend.finledger.sales.dto.ReturnableInvoiceLineDto;
 import com.backend.finledger.sales.entity.InvoiceDocType;
 import com.backend.finledger.sales.entity.InvoiceStatus;
 import com.backend.finledger.sales.service.InvoiceService;
@@ -88,6 +89,12 @@ public class InvoiceController {
             @RequestParam(required = false) String reason,
             @RequestBody(required = false) VoidRequest body) {
         return ResponseEntity.ok(invoiceService.voidInvoice(id, VoidRequest.resolveReason(body, reason)));
+    }
+
+    @GetMapping("/{id}/returnable-lines")
+    @PreAuthorize("hasAuthority('INVOICE_VIEW')")
+    public ResponseEntity<java.util.List<ReturnableInvoiceLineDto>> getReturnableLines(@PathVariable Long id) {
+        return ResponseEntity.ok(invoiceService.getReturnableLines(id));
     }
 
     @GetMapping("/{id}/pdf")

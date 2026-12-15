@@ -32,7 +32,10 @@ public record InvoiceRequest(
         List<InvoiceLineRequest> lines,
 
         Boolean send,
-        ZatcaInvoiceType zatcaInvoiceType
+        ZatcaInvoiceType zatcaInvoiceType,
+        Long originalInvoiceId,
+        String returnReason,
+        Boolean restockInventory
 ) {
     public InvoiceRequest(
             InvoiceDocType docType,
@@ -45,7 +48,7 @@ public record InvoiceRequest(
             Long quotationId,
             Long salespersonUserId,
             List<InvoiceLineRequest> lines) {
-        this(docType, customerId, invoiceDate, dueDate, currencyCode, exchangeRate, notes, quotationId, salespersonUserId, lines, null, null);
+        this(docType, customerId, invoiceDate, dueDate, currencyCode, exchangeRate, notes, quotationId, salespersonUserId, lines, null, null, null, null, null);
     }
 
     public InvoiceRequest(
@@ -60,7 +63,23 @@ public record InvoiceRequest(
             Long salespersonUserId,
             List<InvoiceLineRequest> lines,
             Boolean send) {
-        this(docType, customerId, invoiceDate, dueDate, currencyCode, exchangeRate, notes, quotationId, salespersonUserId, lines, send, null);
+        this(docType, customerId, invoiceDate, dueDate, currencyCode, exchangeRate, notes, quotationId, salespersonUserId, lines, send, null, null, null, null);
+    }
+
+    public InvoiceRequest(
+            InvoiceDocType docType,
+            Long customerId,
+            LocalDate invoiceDate,
+            LocalDate dueDate,
+            String currencyCode,
+            BigDecimal exchangeRate,
+            String notes,
+            Long quotationId,
+            Long salespersonUserId,
+            List<InvoiceLineRequest> lines,
+            Boolean send,
+            ZatcaInvoiceType zatcaInvoiceType) {
+        this(docType, customerId, invoiceDate, dueDate, currencyCode, exchangeRate, notes, quotationId, salespersonUserId, lines, send, zatcaInvoiceType, null, null, null);
     }
 }
 

@@ -165,6 +165,8 @@ public class InvoiceServiceImpl implements InvoiceService {
         invoice.setZatcaInvoiceType(resolveZatcaInvoiceType(request.zatcaInvoiceType(), customer));
         invoice.setCustomerId(customer.getId());
         invoice.setInvoiceDate(request.invoiceDate());
+        invoice.setReturnReason(request.returnReason());
+        invoice.setRestockInventory(request.restockInventory() != null ? request.restockInventory() : Boolean.TRUE);
 
         LocalDate dueDate = request.dueDate();
         if (dueDate == null) {
@@ -187,7 +189,13 @@ public class InvoiceServiceImpl implements InvoiceService {
         invoice.setQuotationId(request.quotationId());
         invoice.setSalespersonUserId(request.salespersonUserId());
 
-        populateAndCalculateLines(invoice, request.lines(), companyId);
+        Map<Long, BigDecimal> originalUnitCosts = Map.of();
+        if (invoice.getDocType() == InvoiceDocType.CREDIT_NOTE && request.originalInvoiceId() != null) {
+            originalUnitCosts = validateAndBindOriginalInvoice(companyId, invoice, request, null);
+            customer = customerRepository.findByCompanyIdAndId(companyId, invoice.getCustomerId()).orElse(customer);
+        }
+
+        populateAndCalculateLines(invoice, request.lines(), companyId, originalUnitCosts);
 
         Invoice saved = invoiceRepository.save(invoice);
         if (Boolean.TRUE.equals(request.send())) {
@@ -239,9 +247,21 @@ public class InvoiceServiceImpl implements InvoiceService {
         invoice.setNotes(request.notes());
         invoice.setQuotationId(request.quotationId());
         invoice.setSalespersonUserId(request.salespersonUserId());
+        if (request.returnReason() != null) {
+            invoice.setReturnReason(request.returnReason());
+        }
+        if (request.restockInventory() != null) {
+            invoice.setRestockInventory(request.restockInventory());
+        }
+
+        Map<Long, BigDecimal> originalUnitCosts = Map.of();
+        if (invoice.getDocType() == InvoiceDocType.CREDIT_NOTE && request.originalInvoiceId() != null) {
+            originalUnitCosts = validateAndBindOriginalInvoice(companyId, invoice, request, invoice.getId());
+            customer = customerRepository.findByCompanyIdAndId(companyId, invoice.getCustomerId()).orElse(customer);
+        }
 
         invoice.clearLines();
-        populateAndCalculateLines(invoice, request.lines(), companyId);
+        populateAndCalculateLines(invoice, request.lines(), companyId, originalUnitCosts);
 
         Invoice saved = invoiceRepository.save(invoice);
         if (Boolean.TRUE.equals(request.send())) {
@@ -434,6 +454,10 @@ public class InvoiceServiceImpl implements InvoiceService {
             }
         } else {
             // CREDIT NOTE
+            if (invoice.getOriginalInvoiceId() != null) {
+                validateCreditQuantitiesForPosting(companyId, invoice);
+            }
+
             for (InvoiceLine line : invoice.getLines()) {
                 BigDecimal netAmount = line.getLineTotal().subtract(line.getTaxAmount());
                 if (netAmount.compareTo(BigDecimal.ZERO) > 0) {
@@ -466,6 +490,80 @@ public class InvoiceServiceImpl implements InvoiceService {
                             null,
                             null
                     ));
+                }
+
+                // Inventory stock return and COGS reversal (if restockInventory is true)
+                if (Boolean.TRUE.equals(invoice.getRestockInventory()) && line.getItemId() != null) {
+                    itemRepository.findByCompanyIdAndId(companyId, line.getItemId()).ifPresent(item -> {
+                        if (item.getItemType() == ItemType.INVENTORY) {
+                            Long whId = resolveWarehouseId(companyId, line.getWarehouseId());
+                            BigDecimal returnUnitCost = line.getUnitCost() != null
+                                    ? line.getUnitCost()
+                                    : (item.getPurchasePrice() != null ? item.getPurchasePrice() : BigDecimal.ZERO);
+
+                            stockService.receiveStock(
+                                    companyId,
+                                    item.getId(),
+                                    whId,
+                                    line.getQuantity(),
+                                    returnUnitCost,
+                                    MovementType.SALE_RETURN,
+                                    StockSourceType.INVOICE,
+                                    invoice.getId(),
+                                    line.getId(),
+                                    null
+                            );
+
+                            line.setUnitCost(returnUnitCost);
+                            BigDecimal cogsBaseVal = line.getQuantity().multiply(returnUnitCost).setScale(2, RoundingMode.HALF_UP);
+                            BigDecimal invRate = (invoice.getExchangeRate() != null && invoice.getExchangeRate().compareTo(BigDecimal.ZERO) > 0)
+                                    ? invoice.getExchangeRate() : BigDecimal.ONE;
+                            BigDecimal cogsTxVal = invRate.compareTo(BigDecimal.ONE) == 0
+                                    ? cogsBaseVal
+                                    : cogsBaseVal.divide(invRate, 2, RoundingMode.HALF_UP);
+
+                            if (cogsBaseVal.compareTo(BigDecimal.ZERO) > 0) {
+                                Long cogsAcc = item.getCogsAccountId();
+                                if (cogsAcc == null) {
+                                    cogsAcc = accountRepository.findByCompanyIdAndCode(companyId, "5100")
+                                            .or(() -> accountRepository.findByCompanyIdAndCode(companyId, "5000"))
+                                            .map(Account::getId)
+                                            .orElse(line.getAccountId());
+                                }
+
+                                Long invAcc = item.getInventoryAccountId();
+                                if (invAcc == null) {
+                                    invAcc = accountRepository.findByCompanyIdAndCode(companyId, "1300")
+                                            .map(Account::getId)
+                                            .orElse(line.getAccountId());
+                                }
+
+                                journalLines.add(new JournalLineRequest(
+                                        invAcc,
+                                        line.getCostCenterId(),
+                                        "Inventory Return (" + item.getSku() + ") - " + invoice.getInvoiceNo(),
+                                        cogsTxVal,
+                                        BigDecimal.ZERO,
+                                        null,
+                                        null,
+                                        cogsBaseVal,
+                                        BigDecimal.ZERO
+                                ));
+
+                                journalLines.add(new JournalLineRequest(
+                                        cogsAcc,
+                                        line.getCostCenterId(),
+                                        "COGS Reversal (" + item.getSku() + ") - " + invoice.getInvoiceNo(),
+                                        BigDecimal.ZERO,
+                                        cogsTxVal,
+                                        null,
+                                        null,
+                                        BigDecimal.ZERO,
+                                        cogsBaseVal
+                                ));
+                            }
+                        }
+                    });
                 }
             }
 
@@ -549,7 +647,7 @@ public class InvoiceServiceImpl implements InvoiceService {
                     "Voiding " + invoice.getDocType() + " " + invoice.getInvoiceNo() + (reason != null ? ": " + reason : ""));
         }
 
-        // Reverse stock movements if inventory items were sold
+        // Reverse stock movements if inventory items were sold or restocked
         if (invoice.getDocType() == InvoiceDocType.INVOICE) {
             for (InvoiceLine line : invoice.getLines()) {
                 if (line.getItemId() != null) {
@@ -564,6 +662,28 @@ public class InvoiceServiceImpl implements InvoiceService {
                                     line.getQuantity(),
                                     cost,
                                     MovementType.SALE_RETURN,
+                                    StockSourceType.INVOICE,
+                                    invoice.getId(),
+                                    line.getId(),
+                                    null
+                            );
+                        }
+                    });
+                }
+            }
+        } else if (invoice.getDocType() == InvoiceDocType.CREDIT_NOTE
+                && Boolean.TRUE.equals(invoice.getRestockInventory())) {
+            for (InvoiceLine line : invoice.getLines()) {
+                if (line.getItemId() != null) {
+                    itemRepository.findByCompanyIdAndId(companyId, line.getItemId()).ifPresent(item -> {
+                        if (item.getItemType() == ItemType.INVENTORY) {
+                            Long whId = resolveWarehouseId(companyId, line.getWarehouseId());
+                            stockService.issueStock(
+                                    companyId,
+                                    item.getId(),
+                                    whId,
+                                    line.getQuantity(),
+                                    MovementType.SALE,
                                     StockSourceType.INVOICE,
                                     invoice.getId(),
                                     line.getId(),
@@ -633,12 +753,17 @@ public class InvoiceServiceImpl implements InvoiceService {
             boolean isCreditNote = invoice.getDocType() == InvoiceDocType.CREDIT_NOTE;
             String dateLabel = isCreditNote ? "Credit Note Date" : "Invoice Date";
             String detailsTitle = isCreditNote ? "CREDIT NOTE DETAILS" : "INVOICE DETAILS";
-            List<String[]> metaRows = List.of(
-                    new String[]{dateLabel, FinLedgerPdfTheme.fmtDate(invoice.getInvoiceDate())},
-                    new String[]{"Due Date", FinLedgerPdfTheme.fmtDate(invoice.getDueDate())},
-                    new String[]{"Currency", invoice.getCurrencyCode()},
-                    new String[]{"Balance Due", FinLedgerPdfTheme.fmtMoney(invoice.getBalanceDue()) + " " + invoice.getCurrencyCode()}
-            );
+            List<String[]> metaRows = new ArrayList<>();
+            metaRows.add(new String[]{dateLabel, FinLedgerPdfTheme.fmtDate(invoice.getInvoiceDate())});
+            metaRows.add(new String[]{"Due Date", FinLedgerPdfTheme.fmtDate(invoice.getDueDate())});
+            metaRows.add(new String[]{"Currency", invoice.getCurrencyCode()});
+            if (isCreditNote && invoice.getOriginalInvoiceNo() != null && !invoice.getOriginalInvoiceNo().isBlank()) {
+                metaRows.add(new String[]{"Original Invoice", invoice.getOriginalInvoiceNo()});
+            }
+            if (isCreditNote && invoice.getReturnReason() != null && !invoice.getReturnReason().isBlank()) {
+                metaRows.add(new String[]{"Return Reason", invoice.getReturnReason()});
+            }
+            metaRows.add(new String[]{"Balance Due", FinLedgerPdfTheme.fmtMoney(invoice.getBalanceDue()) + " " + invoice.getCurrencyCode()});
             PdfBillingHelper.addTwoColumnMetaCards(document, "BILL TO", billToRows, detailsTitle, metaRows);
 
             PdfPTable table = new PdfPTable(7);
@@ -721,7 +846,168 @@ public class InvoiceServiceImpl implements InvoiceService {
         }
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize("hasAuthority('INVOICE_VIEW')")
+    public List<ReturnableInvoiceLineDto> getReturnableLines(Long originalInvoiceId) {
+        Long companyId = CurrentUser.getCompanyId();
+        Invoice original = invoiceRepository.findByCompanyIdAndId(companyId, originalInvoiceId)
+                .orElseThrow(() -> new BusinessException("INVOICE_NOT_FOUND", "Invoice not found with id: " + originalInvoiceId));
+
+        if (original.getDocType() != InvoiceDocType.INVOICE
+                || original.getStatus() == InvoiceStatus.DRAFT
+                || original.getStatus() == InvoiceStatus.VOID) {
+            throw new BusinessException("INVALID_ORIGINAL_INVOICE",
+                    "Credit notes can only be created against a posted sales invoice.");
+        }
+
+        Map<Long, BigDecimal> creditedMap = getCreditedQuantityMap(companyId, originalInvoiceId, null);
+        List<ReturnableInvoiceLineDto> result = new ArrayList<>();
+        for (InvoiceLine line : original.getLines()) {
+            BigDecimal origQty = line.getQuantity() != null ? line.getQuantity() : BigDecimal.ZERO;
+            BigDecimal creditedQty = creditedMap.getOrDefault(line.getId(), BigDecimal.ZERO);
+            BigDecimal remainingQty = origQty.subtract(creditedQty);
+            if (remainingQty.compareTo(BigDecimal.ZERO) < 0) {
+                remainingQty = BigDecimal.ZERO;
+            }
+            result.add(new ReturnableInvoiceLineDto(
+                    line.getId(),
+                    line.getLineNo(),
+                    line.getItemId(),
+                    line.getDescription(),
+                    origQty,
+                    creditedQty,
+                    remainingQty,
+                    line.getUnitPrice(),
+                    line.getDiscountPct(),
+                    line.getTaxRateId(),
+                    line.getAccountId(),
+                    line.getWarehouseId(),
+                    line.getUnitCost(),
+                    line.getCostCenterId()
+            ));
+        }
+        return result;
+    }
+
+    private Map<Long, BigDecimal> getCreditedQuantityMap(Long companyId, Long originalInvoiceId, Long excludeInvoiceId) {
+        Map<Long, BigDecimal> creditedMap = new HashMap<>();
+        List<Object[]> rows = invoiceRepository.sumCreditedQuantitiesByOriginalLine(companyId, originalInvoiceId, excludeInvoiceId);
+        if (rows != null) {
+            for (Object[] row : rows) {
+                if (row != null && row.length >= 2 && row[0] instanceof Long lineId && row[1] != null) {
+                    BigDecimal qty = row[1] instanceof BigDecimal bd ? bd : new BigDecimal(row[1].toString());
+                    creditedMap.put(lineId, qty);
+                }
+            }
+        }
+        return creditedMap;
+    }
+
+    private Map<Long, BigDecimal> validateAndBindOriginalInvoice(
+            Long companyId, Invoice creditNote, InvoiceRequest request, Long excludeInvoiceId) {
+        Invoice original = invoiceRepository.findByCompanyIdAndId(companyId, request.originalInvoiceId())
+                .orElseThrow(() -> new BusinessException("ORIGINAL_INVOICE_NOT_FOUND",
+                        "Original invoice not found with id: " + request.originalInvoiceId()));
+
+        if (original.getDocType() != InvoiceDocType.INVOICE) {
+            throw new BusinessException("INVALID_ORIGINAL_INVOICE",
+                    "Credit note must reference an INVOICE, not " + original.getDocType());
+        }
+        if (original.getStatus() == InvoiceStatus.DRAFT || original.getStatus() == InvoiceStatus.VOID) {
+            throw new BusinessException("INVALID_ORIGINAL_INVOICE",
+                    "Original invoice must be posted (not DRAFT or VOID). Current status: " + original.getStatus());
+        }
+
+        // Bind reference and inherit customer/currency/ZATCA subtype from original invoice
+        creditNote.setOriginalInvoiceId(original.getId());
+        creditNote.setOriginalInvoiceNo(original.getInvoiceNo());
+        creditNote.setCustomerId(original.getCustomerId());
+        creditNote.setCurrencyCode(original.getCurrencyCode());
+        creditNote.setExchangeRate(original.getExchangeRate());
+        if (original.getZatcaInvoiceType() != null) {
+            creditNote.setZatcaInvoiceType(original.getZatcaInvoiceType());
+        }
+
+        Map<Long, InvoiceLine> originalLinesById = new HashMap<>();
+        for (InvoiceLine ol : original.getLines()) {
+            originalLinesById.put(ol.getId(), ol);
+        }
+
+        Map<Long, BigDecimal> creditedMap = getCreditedQuantityMap(companyId, original.getId(), excludeInvoiceId);
+        Map<Long, BigDecimal> requestedByOriginalLine = new HashMap<>();
+        Map<Long, BigDecimal> unitCostsByOriginalLine = new HashMap<>();
+
+        for (InvoiceLineRequest lr : request.lines()) {
+            if (lr.originalInvoiceLineId() == null) {
+                continue;
+            }
+            InvoiceLine origLine = originalLinesById.get(lr.originalInvoiceLineId());
+            if (origLine == null) {
+                throw new BusinessException("ORIGINAL_LINE_NOT_FOUND",
+                        "Original invoice line " + lr.originalInvoiceLineId() + " does not belong to invoice " + original.getInvoiceNo());
+            }
+            BigDecimal newTotal = requestedByOriginalLine
+                    .getOrDefault(origLine.getId(), BigDecimal.ZERO)
+                    .add(lr.quantity());
+            requestedByOriginalLine.put(origLine.getId(), newTotal);
+
+            BigDecimal alreadyCredited = creditedMap.getOrDefault(origLine.getId(), BigDecimal.ZERO);
+            BigDecimal remaining = origLine.getQuantity().subtract(alreadyCredited);
+            if (newTotal.compareTo(remaining) > 0) {
+                throw new BusinessException("CREDIT_QTY_EXCEEDS_SOLD",
+                        "Return quantity (" + newTotal.stripTrailingZeros().toPlainString() + ") for '" + origLine.getDescription()
+                                + "' exceeds remaining returnable quantity (" + remaining.stripTrailingZeros().toPlainString()
+                                + " of " + origLine.getQuantity().stripTrailingZeros().toPlainString() + " sold).");
+            }
+            if (origLine.getUnitCost() != null) {
+                unitCostsByOriginalLine.put(origLine.getId(), origLine.getUnitCost());
+            }
+        }
+        return unitCostsByOriginalLine;
+    }
+
+    private void validateCreditQuantitiesForPosting(Long companyId, Invoice creditNote) {
+        Invoice original = invoiceRepository.findByCompanyIdAndId(companyId, creditNote.getOriginalInvoiceId())
+                .orElseThrow(() -> new BusinessException("ORIGINAL_INVOICE_NOT_FOUND",
+                        "Original invoice not found with id: " + creditNote.getOriginalInvoiceId()));
+
+        Map<Long, InvoiceLine> originalLinesById = new HashMap<>();
+        for (InvoiceLine ol : original.getLines()) {
+            originalLinesById.put(ol.getId(), ol);
+        }
+        Map<Long, BigDecimal> creditedMap = getCreditedQuantityMap(companyId, original.getId(), creditNote.getId());
+        Map<Long, BigDecimal> currentByOriginalLine = new HashMap<>();
+
+        for (InvoiceLine line : creditNote.getLines()) {
+            if (line.getOriginalInvoiceLineId() == null) {
+                continue;
+            }
+            InvoiceLine origLine = originalLinesById.get(line.getOriginalInvoiceLineId());
+            if (origLine == null) {
+                throw new BusinessException("ORIGINAL_LINE_NOT_FOUND",
+                        "Original invoice line " + line.getOriginalInvoiceLineId() + " not found on invoice " + original.getInvoiceNo());
+            }
+            BigDecimal newTotal = currentByOriginalLine
+                    .getOrDefault(origLine.getId(), BigDecimal.ZERO)
+                    .add(line.getQuantity());
+            currentByOriginalLine.put(origLine.getId(), newTotal);
+
+            BigDecimal remaining = origLine.getQuantity().subtract(creditedMap.getOrDefault(origLine.getId(), BigDecimal.ZERO));
+            if (newTotal.compareTo(remaining) > 0) {
+                throw new BusinessException("CREDIT_QTY_EXCEEDS_SOLD",
+                        "Return quantity (" + newTotal.stripTrailingZeros().toPlainString() + ") for '" + origLine.getDescription()
+                                + "' exceeds remaining returnable quantity (" + remaining.stripTrailingZeros().toPlainString() + ").");
+            }
+        }
+    }
+
     private void populateAndCalculateLines(Invoice invoice, List<InvoiceLineRequest> lineRequests, Long companyId) {
+        populateAndCalculateLines(invoice, lineRequests, companyId, Map.of());
+    }
+
+    private void populateAndCalculateLines(Invoice invoice, List<InvoiceLineRequest> lineRequests, Long companyId,
+                                           Map<Long, BigDecimal> originalUnitCosts) {
         short lineNo = 1;
         List<TaxCalculator.CalculatedLine> calculatedLines = new ArrayList<>();
 
@@ -775,6 +1061,10 @@ public class InvoiceServiceImpl implements InvoiceService {
             line.setAccountId(lr.accountId());
             line.setWarehouseId(lr.warehouseId());
             line.setCostCenterId(lr.costCenterId());
+            line.setOriginalInvoiceLineId(lr.originalInvoiceLineId());
+            if (lr.originalInvoiceLineId() != null && originalUnitCosts.containsKey(lr.originalInvoiceLineId())) {
+                line.setUnitCost(originalUnitCosts.get(lr.originalInvoiceLineId()));
+            }
 
             invoice.addLine(line);
         }
@@ -866,7 +1156,11 @@ public class InvoiceServiceImpl implements InvoiceService {
                 dto.zatcaStatus(),
                 dto.zatcaError(),
                 dto.zatcaQrCode(),
-                dto.zatcaInvoiceType()
+                dto.zatcaInvoiceType(),
+                dto.originalInvoiceId(),
+                dto.originalInvoiceNo(),
+                dto.returnReason(),
+                dto.restockInventory()
         );
     }
 }

@@ -28,6 +28,21 @@ public record InvoiceLineRequest(
         Long accountId,
 
         Long warehouseId,
-        Long costCenterId
-) {}
+        Long costCenterId,
+        Long originalInvoiceLineId
+) {
+    public InvoiceLineRequest(
+            Short lineNo,
+            Long itemId,
+            String description,
+            BigDecimal quantity,
+            BigDecimal unitPrice,
+            BigDecimal discountPct,
+            Long taxRateId,
+            Long accountId,
+            Long warehouseId,
+            Long costCenterId) {
+        this(lineNo, itemId, description, quantity, unitPrice, discountPct, taxRateId, accountId, warehouseId, costCenterId, null);
+    }
+}
 

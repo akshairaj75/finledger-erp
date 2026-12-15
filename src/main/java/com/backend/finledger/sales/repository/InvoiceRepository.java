@@ -78,5 +78,19 @@ public interface InvoiceRepository extends JpaRepository<Invoice, Long> {
             @Param("companyId") Long companyId,
             @Param("fromDate") LocalDate fromDate,
             @Param("toDate") LocalDate toDate);
+
+    @Query("SELECT l.originalInvoiceLineId, COALESCE(SUM(l.quantity), 0) " +
+           "FROM InvoiceLine l JOIN l.invoice i " +
+           "WHERE i.companyId = :companyId " +
+           "AND i.docType = 'CREDIT_NOTE' " +
+           "AND i.status <> 'VOID' " +
+           "AND i.originalInvoiceId = :originalInvoiceId " +
+           "AND (:excludeInvoiceId IS NULL OR i.id <> :excludeInvoiceId) " +
+           "AND l.originalInvoiceLineId IS NOT NULL " +
+           "GROUP BY l.originalInvoiceLineId")
+    List<Object[]> sumCreditedQuantitiesByOriginalLine(
+            @Param("companyId") Long companyId,
+            @Param("originalInvoiceId") Long originalInvoiceId,
+            @Param("excludeInvoiceId") Long excludeInvoiceId);
 }
 
