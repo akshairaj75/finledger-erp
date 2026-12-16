@@ -29,7 +29,10 @@ import com.backend.finledger.inventory.service.StockService;
 import com.backend.finledger.ledger.dto.JournalEntryDto;
 import com.backend.finledger.ledger.dto.JournalLineRequest;
 import com.backend.finledger.ledger.dto.SourceDocumentPostingRequest;
+import com.backend.finledger.banking.entity.BankAccount;
+import com.backend.finledger.banking.repository.BankAccountRepository;
 import com.backend.finledger.sales.dto.*;
+import com.backend.finledger.sales.entity.CreditNoteRefund;
 import com.backend.finledger.sales.entity.Customer;
 import com.backend.finledger.sales.entity.Invoice;
 import com.backend.finledger.sales.entity.InvoiceDocType;
@@ -37,6 +40,7 @@ import com.backend.finledger.sales.entity.InvoiceLine;
 import com.backend.finledger.sales.entity.InvoiceStatus;
 import com.backend.finledger.sales.entity.ZatcaInvoiceType;
 import com.backend.finledger.sales.mapper.SalesMapper;
+import com.backend.finledger.sales.repository.CreditNoteRefundRepository;
 import com.backend.finledger.sales.repository.CustomerRepository;
 import com.backend.finledger.sales.repository.InvoiceRepository;
 import com.backend.finledger.sales.service.InvoiceService;
@@ -96,6 +100,20 @@ public class InvoiceServiceImpl implements InvoiceService {
 
     @Autowired(required = false)
     private ExchangeRateRepository exchangeRateRepository;
+
+    @Autowired(required = false)
+    private BankAccountRepository bankAccountRepository;
+
+    @Autowired(required = false)
+    private CreditNoteRefundRepository creditNoteRefundRepository;
+
+    public void setBankAccountRepository(BankAccountRepository bankAccountRepository) {
+        this.bankAccountRepository = bankAccountRepository;
+    }
+
+    public void setCreditNoteRefundRepository(CreditNoteRefundRepository creditNoteRefundRepository) {
+        this.creditNoteRefundRepository = creditNoteRefundRepository;
+    }
 
     public InvoiceServiceImpl(InvoiceRepository invoiceRepository,
                               CustomerRepository customerRepository,
@@ -888,6 +906,150 @@ public class InvoiceServiceImpl implements InvoiceService {
             ));
         }
         return result;
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasAuthority('INVOICE_SEND')")
+    public InvoiceDto refundCreditNote(Long creditNoteId, RefundCreditNoteRequest request) {
+        Long companyId = CurrentUser.getCompanyId();
+
+        if (bankAccountRepository == null || creditNoteRefundRepository == null) {
+            throw new BusinessException("REFUND_NOT_CONFIGURED", "Refund repositories are not available.");
+        }
+
+        Invoice creditNote = invoiceRepository.findByCompanyIdAndId(companyId, creditNoteId)
+                .orElseThrow(() -> new BusinessException("INVOICE_NOT_FOUND", "Credit note not found with id: " + creditNoteId));
+
+        if (creditNote.getDocType() != InvoiceDocType.CREDIT_NOTE) {
+            throw new BusinessException("NOT_A_CREDIT_NOTE",
+                    "Refunds can only be issued against CREDIT_NOTE documents. Document type: " + creditNote.getDocType());
+        }
+
+        if (creditNote.getStatus() != InvoiceStatus.SENT && creditNote.getStatus() != InvoiceStatus.PARTIAL) {
+            throw new BusinessException("INVALID_STATUS",
+                    "Only open posted credit notes (SENT or PARTIAL) can be refunded. Current status: " + creditNote.getStatus());
+        }
+
+        BigDecimal amount = request.amount().setScale(2, RoundingMode.HALF_UP);
+        BigDecimal balanceDue = creditNote.getBalanceDue() != null ? creditNote.getBalanceDue() : BigDecimal.ZERO;
+        if (amount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException("INVALID_AMOUNT", "Refund amount must be greater than zero.");
+        }
+        if (amount.compareTo(balanceDue) > 0) {
+            throw new BusinessException("REFUND_EXCEEDS_BALANCE",
+                    "Refund amount (" + amount + ") exceeds remaining credit balance (" + balanceDue + ").");
+        }
+
+        BankAccount bankAccount = bankAccountRepository.findByCompanyIdAndId(companyId, request.bankAccountId())
+                .orElseThrow(() -> new BusinessException("BANK_ACCOUNT_NOT_FOUND",
+                        "Bank / cash account not found with id: " + request.bankAccountId()));
+        if (Boolean.FALSE.equals(bankAccount.getIsActive())) {
+            throw new BusinessException("BANK_ACCOUNT_INACTIVE",
+                    "Selected bank / cash account is inactive: " + bankAccount.getName());
+        }
+
+        Customer customer = customerRepository.findByCompanyIdAndId(companyId, creditNote.getCustomerId())
+                .orElseThrow(() -> new BusinessException("CUSTOMER_NOT_FOUND",
+                        "Customer not found with id: " + creditNote.getCustomerId()));
+
+        String refSuffix = (request.reference() != null && !request.reference().isBlank())
+                ? " (" + request.reference().trim() + ")" : "";
+        List<JournalLineRequest> journalLines = List.of(
+                new JournalLineRequest(
+                        customer.getArAccountId(),
+                        null,
+                        "Refund - Credit Note #" + creditNote.getInvoiceNo() + refSuffix,
+                        amount,
+                        BigDecimal.ZERO,
+                        PartyType.CUSTOMER,
+                        customer.getId()
+                ),
+                new JournalLineRequest(
+                        bankAccount.getGlAccountId(),
+                        null,
+                        "Customer Refund - " + customer.getName() + " (#" + creditNote.getInvoiceNo() + ")" + refSuffix,
+                        BigDecimal.ZERO,
+                        amount,
+                        null,
+                        null
+                )
+        );
+
+        SourceDocumentPostingRequest postingRequest = new SourceDocumentPostingRequest(
+                JournalSourceType.CREDIT_NOTE,
+                creditNote.getId(),
+                request.refundDate(),
+                creditNote.getInvoiceNo(),
+                "Refund for Credit Note " + creditNote.getInvoiceNo() + " - " + customer.getName() + refSuffix,
+                creditNote.getCurrencyCode(),
+                creditNote.getExchangeRate(),
+                journalLines
+        );
+
+        JournalEntryDto postedJe = postingService.postDocument(postingRequest);
+
+        CreditNoteRefund refund = new CreditNoteRefund();
+        refund.setCompanyId(companyId);
+        refund.setCreditNoteId(creditNote.getId());
+        refund.setBankAccountId(bankAccount.getId());
+        refund.setJournalEntryId(postedJe.id());
+        refund.setRefundDate(request.refundDate());
+        refund.setAmount(amount);
+        refund.setPaymentMethod(request.paymentMethod());
+        refund.setReference(request.reference() != null ? request.reference().trim() : null);
+        refund.setNotes(request.notes() != null ? request.notes().trim() : null);
+        creditNoteRefundRepository.save(refund);
+
+        BigDecimal prevPaid = creditNote.getAmountPaid() != null ? creditNote.getAmountPaid() : BigDecimal.ZERO;
+        BigDecimal newPaid = prevPaid.add(amount).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal newBalance = creditNote.getTotal().subtract(newPaid).setScale(2, RoundingMode.HALF_UP);
+        if (newBalance.compareTo(BigDecimal.ZERO) < 0) {
+            newBalance = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        }
+        creditNote.setAmountPaid(newPaid);
+        creditNote.setBalanceDue(newBalance);
+        creditNote.setStatus(newBalance.compareTo(BigDecimal.ZERO) == 0 ? InvoiceStatus.PAID : InvoiceStatus.PARTIAL);
+
+        Invoice saved = invoiceRepository.save(creditNote);
+        return mapToDtoWithCustomer(saved, customer);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize("hasAuthority('INVOICE_VIEW')")
+    public List<CreditNoteRefundDto> getCreditNoteRefunds(Long creditNoteId) {
+        Long companyId = CurrentUser.getCompanyId();
+        if (creditNoteRefundRepository == null) {
+            return List.of();
+        }
+        invoiceRepository.findByCompanyIdAndId(companyId, creditNoteId)
+                .orElseThrow(() -> new BusinessException("INVOICE_NOT_FOUND", "Credit note not found with id: " + creditNoteId));
+
+        List<CreditNoteRefund> refunds = creditNoteRefundRepository
+                .findByCompanyIdAndCreditNoteIdOrderByRefundDateDescIdDesc(companyId, creditNoteId);
+        List<CreditNoteRefundDto> dtos = new ArrayList<>();
+        for (CreditNoteRefund r : refunds) {
+            String bankName = null;
+            if (bankAccountRepository != null) {
+                bankName = bankAccountRepository.findByCompanyIdAndId(companyId, r.getBankAccountId())
+                        .map(BankAccount::getName)
+                        .orElse(null);
+            }
+            dtos.add(new CreditNoteRefundDto(
+                    r.getId(),
+                    r.getCreditNoteId(),
+                    r.getBankAccountId(),
+                    bankName,
+                    r.getJournalEntryId(),
+                    r.getRefundDate(),
+                    r.getAmount(),
+                    r.getPaymentMethod(),
+                    r.getReference(),
+                    r.getNotes()
+            ));
+        }
+        return dtos;
     }
 
     private Map<Long, BigDecimal> getCreditedQuantityMap(Long companyId, Long originalInvoiceId, Long excludeInvoiceId) {

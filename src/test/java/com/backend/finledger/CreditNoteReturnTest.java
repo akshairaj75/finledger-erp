@@ -1,5 +1,7 @@
 package com.backend.finledger;
 
+import com.backend.finledger.banking.entity.BankAccount;
+import com.backend.finledger.banking.repository.BankAccountRepository;
 import com.backend.finledger.common.BusinessException;
 import com.backend.finledger.common.DocType;
 import com.backend.finledger.common.NumberSeriesService;
@@ -22,14 +24,18 @@ import com.backend.finledger.ledger.service.PostingService;
 import com.backend.finledger.sales.dto.InvoiceDto;
 import com.backend.finledger.sales.dto.InvoiceLineRequest;
 import com.backend.finledger.sales.dto.InvoiceRequest;
+import com.backend.finledger.sales.dto.RefundCreditNoteRequest;
 import com.backend.finledger.sales.dto.ReturnableInvoiceLineDto;
+import com.backend.finledger.sales.entity.CreditNoteRefund;
 import com.backend.finledger.sales.entity.Customer;
 import com.backend.finledger.sales.entity.Invoice;
 import com.backend.finledger.sales.entity.InvoiceDocType;
 import com.backend.finledger.sales.entity.InvoiceLine;
 import com.backend.finledger.sales.entity.InvoiceStatus;
+import com.backend.finledger.sales.entity.PaymentMethod;
 import com.backend.finledger.sales.entity.ZatcaInvoiceType;
 import com.backend.finledger.sales.mapper.SalesMapper;
+import com.backend.finledger.sales.repository.CreditNoteRefundRepository;
 import com.backend.finledger.sales.repository.CustomerRepository;
 import com.backend.finledger.sales.repository.InvoiceRepository;
 import com.backend.finledger.sales.service.impl.InvoiceServiceImpl;
@@ -78,6 +84,8 @@ class CreditNoteReturnTest {
     @Mock private StockService stockService;
     @Mock private MailService mailService;
     @Mock private ZatcaConfigRepository zatcaConfigRepository;
+    @Mock private BankAccountRepository bankAccountRepository;
+    @Mock private CreditNoteRefundRepository creditNoteRefundRepository;
 
     private MockedStatic<CurrentUser> mockedCurrentUser;
     private InvoiceServiceImpl invoiceService;
@@ -104,6 +112,8 @@ class CreditNoteReturnTest {
                 companyRepository, postingService, numberSeriesService, taxCalculator,
                 salesMapper, itemRepository, warehouseRepository, stockService, mailService
         );
+        invoiceService.setBankAccountRepository(bankAccountRepository);
+        invoiceService.setCreditNoteRefundRepository(creditNoteRefundRepository);
 
         company = new Company();
         company.setId(companyId);
@@ -347,5 +357,132 @@ class CreditNoteReturnTest {
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.submitInvoice(companyId, 5000L));
         assertEquals("ZATCA_BILLING_REF_REQUIRED", ex.getCode());
+    }
+
+    @Test
+    void fullRefundPostsDrArCrBankAndMarksCreditNotePaid() {
+        Invoice cn = new Invoice();
+        cn.setId(6000L);
+        cn.setCompanyId(companyId);
+        cn.setInvoiceNo("CN-00010");
+        cn.setDocType(InvoiceDocType.CREDIT_NOTE);
+        cn.setStatus(InvoiceStatus.SENT);
+        cn.setCustomerId(20L);
+        cn.setCurrencyCode("SAR");
+        cn.setExchangeRate(BigDecimal.ONE.setScale(6));
+        cn.setTotal(new BigDecimal("345.00"));
+        cn.setAmountPaid(BigDecimal.ZERO.setScale(2));
+        cn.setBalanceDue(new BigDecimal("345.00"));
+
+        BankAccount bank = new BankAccount();
+        bank.setId(9L);
+        bank.setCompanyId(companyId);
+        bank.setName("Main Bank");
+        bank.setGlAccountId(1010L);
+        bank.setIsActive(true);
+
+        when(invoiceRepository.findByCompanyIdAndId(companyId, 6000L)).thenReturn(Optional.of(cn));
+        when(bankAccountRepository.findByCompanyIdAndId(companyId, 9L)).thenReturn(Optional.of(bank));
+        when(customerRepository.findByCompanyIdAndId(companyId, 20L)).thenReturn(Optional.of(customer));
+        JournalEntryDto jeDto = mock(JournalEntryDto.class);
+        when(jeDto.id()).thenReturn(777L);
+        when(postingService.postDocument(any())).thenReturn(jeDto);
+        when(invoiceRepository.save(any(Invoice.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(salesMapper.toInvoiceDto(any())).thenReturn(mock(InvoiceDto.class));
+        when(salesMapper.toInvoiceLineDtoList(any())).thenReturn(List.of());
+
+        RefundCreditNoteRequest req = new RefundCreditNoteRequest(
+                9L, LocalDate.of(2026, 12, 15), new BigDecimal("345.00"),
+                PaymentMethod.BANK_TRANSFER, "TXN-1", "Full cash refund"
+        );
+        invoiceService.refundCreditNote(6000L, req);
+
+        assertEquals(InvoiceStatus.PAID, cn.getStatus());
+        assertEquals(0, new BigDecimal("345.00").compareTo(cn.getAmountPaid()));
+        assertEquals(0, BigDecimal.ZERO.compareTo(cn.getBalanceDue()));
+        verify(creditNoteRefundRepository, times(1)).save(any(CreditNoteRefund.class));
+
+        ArgumentCaptor<SourceDocumentPostingRequest> captor = ArgumentCaptor.forClass(SourceDocumentPostingRequest.class);
+        verify(postingService).postDocument(captor.capture());
+        assertTrue(captor.getValue().lines().stream().anyMatch(l ->
+                l.accountId().equals(customer.getArAccountId()) && l.debit().compareTo(new BigDecimal("345.00")) == 0));
+        assertTrue(captor.getValue().lines().stream().anyMatch(l ->
+                l.accountId().equals(1010L) && l.credit().compareTo(new BigDecimal("345.00")) == 0));
+    }
+
+    @Test
+    void partialRefundSetsStatusPartialAndUpdatesBalanceDue() {
+        Invoice cn = new Invoice();
+        cn.setId(6001L);
+        cn.setCompanyId(companyId);
+        cn.setInvoiceNo("CN-00011");
+        cn.setDocType(InvoiceDocType.CREDIT_NOTE);
+        cn.setStatus(InvoiceStatus.SENT);
+        cn.setCustomerId(20L);
+        cn.setCurrencyCode("SAR");
+        cn.setExchangeRate(BigDecimal.ONE.setScale(6));
+        cn.setTotal(new BigDecimal("345.00"));
+        cn.setAmountPaid(BigDecimal.ZERO.setScale(2));
+        cn.setBalanceDue(new BigDecimal("345.00"));
+
+        BankAccount cash = new BankAccount();
+        cash.setId(10L);
+        cash.setCompanyId(companyId);
+        cash.setName("Cash Box");
+        cash.setGlAccountId(1001L);
+        cash.setIsActive(true);
+
+        when(invoiceRepository.findByCompanyIdAndId(companyId, 6001L)).thenReturn(Optional.of(cn));
+        when(bankAccountRepository.findByCompanyIdAndId(companyId, 10L)).thenReturn(Optional.of(cash));
+        when(customerRepository.findByCompanyIdAndId(companyId, 20L)).thenReturn(Optional.of(customer));
+        JournalEntryDto jeDto = mock(JournalEntryDto.class);
+        when(jeDto.id()).thenReturn(778L);
+        when(postingService.postDocument(any())).thenReturn(jeDto);
+        when(invoiceRepository.save(any(Invoice.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(salesMapper.toInvoiceDto(any())).thenReturn(mock(InvoiceDto.class));
+        when(salesMapper.toInvoiceLineDtoList(any())).thenReturn(List.of());
+
+        invoiceService.refundCreditNote(6001L, new RefundCreditNoteRequest(
+                10L, LocalDate.of(2026, 12, 15), new BigDecimal("200.00"),
+                PaymentMethod.CASH, null, "Partial cash refund"
+        ));
+
+        assertEquals(InvoiceStatus.PARTIAL, cn.getStatus());
+        assertEquals(0, new BigDecimal("200.00").compareTo(cn.getAmountPaid()));
+        assertEquals(0, new BigDecimal("145.00").compareTo(cn.getBalanceDue()));
+    }
+
+    @Test
+    void overRefundThrowsRefundExceedsBalance() {
+        Invoice cn = new Invoice();
+        cn.setId(6002L);
+        cn.setCompanyId(companyId);
+        cn.setInvoiceNo("CN-00012");
+        cn.setDocType(InvoiceDocType.CREDIT_NOTE);
+        cn.setStatus(InvoiceStatus.PARTIAL);
+        cn.setTotal(new BigDecimal("345.00"));
+        cn.setAmountPaid(new BigDecimal("200.00"));
+        cn.setBalanceDue(new BigDecimal("145.00"));
+
+        when(invoiceRepository.findByCompanyIdAndId(companyId, 6002L)).thenReturn(Optional.of(cn));
+
+        BusinessException ex = assertThrows(BusinessException.class, () ->
+                invoiceService.refundCreditNote(6002L, new RefundCreditNoteRequest(
+                        9L, LocalDate.of(2026, 12, 15), new BigDecimal("200.00"),
+                        PaymentMethod.BANK_TRANSFER, null, null
+                )));
+        assertEquals("REFUND_EXCEEDS_BALANCE", ex.getCode());
+    }
+
+    @Test
+    void refundOnRegularInvoiceThrowsNotACreditNote() {
+        when(invoiceRepository.findByCompanyIdAndId(companyId, 1000L)).thenReturn(Optional.of(originalInvoice));
+
+        BusinessException ex = assertThrows(BusinessException.class, () ->
+                invoiceService.refundCreditNote(1000L, new RefundCreditNoteRequest(
+                        9L, LocalDate.of(2026, 12, 15), new BigDecimal("100.00"),
+                        PaymentMethod.BANK_TRANSFER, null, null
+                )));
+        assertEquals("NOT_A_CREDIT_NOTE", ex.getCode());
     }
 }

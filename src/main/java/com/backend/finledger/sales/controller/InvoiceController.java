@@ -2,8 +2,10 @@ package com.backend.finledger.sales.controller;
 
 import com.backend.finledger.common.PageResponse;
 import com.backend.finledger.common.VoidRequest;
+import com.backend.finledger.sales.dto.CreditNoteRefundDto;
 import com.backend.finledger.sales.dto.InvoiceDto;
 import com.backend.finledger.sales.dto.InvoiceRequest;
+import com.backend.finledger.sales.dto.RefundCreditNoteRequest;
 import com.backend.finledger.sales.dto.ReturnableInvoiceLineDto;
 import com.backend.finledger.sales.entity.InvoiceDocType;
 import com.backend.finledger.sales.entity.InvoiceStatus;
@@ -95,6 +97,20 @@ public class InvoiceController {
     @PreAuthorize("hasAuthority('INVOICE_VIEW')")
     public ResponseEntity<java.util.List<ReturnableInvoiceLineDto>> getReturnableLines(@PathVariable Long id) {
         return ResponseEntity.ok(invoiceService.getReturnableLines(id));
+    }
+
+    @PostMapping("/{id}/refund")
+    @PreAuthorize("hasAuthority('INVOICE_SEND')")
+    public ResponseEntity<InvoiceDto> refundCreditNote(
+            @PathVariable Long id,
+            @Valid @RequestBody RefundCreditNoteRequest request) {
+        return ResponseEntity.ok(invoiceService.refundCreditNote(id, request));
+    }
+
+    @GetMapping("/{id}/refunds")
+    @PreAuthorize("hasAuthority('INVOICE_VIEW')")
+    public ResponseEntity<java.util.List<CreditNoteRefundDto>> getCreditNoteRefunds(@PathVariable Long id) {
+        return ResponseEntity.ok(invoiceService.getCreditNoteRefunds(id));
     }
 
     @GetMapping("/{id}/pdf")

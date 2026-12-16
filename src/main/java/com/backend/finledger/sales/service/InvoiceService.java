@@ -1,8 +1,10 @@
 package com.backend.finledger.sales.service;
 
 import com.backend.finledger.common.PageResponse;
+import com.backend.finledger.sales.dto.CreditNoteRefundDto;
 import com.backend.finledger.sales.dto.InvoiceDto;
 import com.backend.finledger.sales.dto.InvoiceRequest;
+import com.backend.finledger.sales.dto.RefundCreditNoteRequest;
 import com.backend.finledger.sales.dto.ReturnableInvoiceLineDto;
 import com.backend.finledger.sales.entity.InvoiceDocType;
 import com.backend.finledger.sales.entity.InvoiceStatus;
@@ -36,5 +38,9 @@ public interface InvoiceService {
     byte[] generateInvoicePdf(Long id);
 
     java.util.List<ReturnableInvoiceLineDto> getReturnableLines(Long originalInvoiceId);
+
+    InvoiceDto refundCreditNote(Long creditNoteId, RefundCreditNoteRequest request);
+
+    java.util.List<CreditNoteRefundDto> getCreditNoteRefunds(Long creditNoteId);
 }
 

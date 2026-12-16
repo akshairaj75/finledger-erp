@@ -5,17 +5,20 @@ import com.backend.finledger.common.PageResponse;
 import com.backend.finledger.ledger.entity.Account;
 import com.backend.finledger.ledger.repository.AccountRepository;
 import com.backend.finledger.sales.dto.*;
+import com.backend.finledger.sales.entity.CreditNoteRefund;
 import com.backend.finledger.sales.entity.Customer;
 import com.backend.finledger.sales.entity.Invoice;
 import com.backend.finledger.sales.entity.InvoiceDocType;
 import com.backend.finledger.sales.entity.InvoiceStatus;
 import com.backend.finledger.sales.entity.Receipt;
 import com.backend.finledger.sales.mapper.SalesMapper;
+import com.backend.finledger.sales.repository.CreditNoteRefundRepository;
 import com.backend.finledger.sales.repository.CustomerRepository;
 import com.backend.finledger.sales.repository.InvoiceRepository;
 import com.backend.finledger.sales.repository.ReceiptRepository;
 import com.backend.finledger.sales.service.CustomerService;
 import com.backend.finledger.security.CurrentUser;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -35,6 +38,9 @@ public class CustomerServiceImpl implements CustomerService {
     private final ReceiptRepository receiptRepository;
     private final AccountRepository accountRepository;
     private final SalesMapper salesMapper;
+
+    @Autowired(required = false)
+    private CreditNoteRefundRepository creditNoteRefundRepository;
 
     public CustomerServiceImpl(CustomerRepository customerRepository,
                                InvoiceRepository invoiceRepository,
@@ -184,7 +190,15 @@ public class CustomerServiceImpl implements CustomerService {
             openingReceipts = openingReceipts.add(rct.getAmount());
         }
 
-        BigDecimal openingBalance = openingInvoices.subtract(openingReceipts).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal openingRefunds = BigDecimal.ZERO;
+        if (creditNoteRefundRepository != null) {
+            List<CreditNoteRefund> priorRefunds = creditNoteRefundRepository.findRefundsBeforeDate(companyId, customerId, from);
+            for (CreditNoteRefund ref : priorRefunds) {
+                openingRefunds = openingRefunds.add(ref.getAmount());
+            }
+        }
+
+        BigDecimal openingBalance = openingInvoices.add(openingRefunds).subtract(openingReceipts).setScale(2, RoundingMode.HALF_UP);
 
         List<Invoice> periodInvoices = invoiceRepository.findPostedInvoicesForStatement(companyId, customerId, from, to);
         List<Receipt> periodReceipts = receiptRepository.findPostedReceiptsForStatement(companyId, customerId, from, to);
@@ -223,6 +237,20 @@ public class CustomerServiceImpl implements CustomerService {
                     BigDecimal.ZERO.setScale(2),
                     rct.getAmount()
             ));
+        }
+
+        if (creditNoteRefundRepository != null) {
+            List<CreditNoteRefund> periodRefunds = creditNoteRefundRepository.findRefundsForStatement(companyId, customerId, from, to);
+            for (CreditNoteRefund ref : periodRefunds) {
+                entries.add(new TxEntry(
+                        ref.getRefundDate(),
+                        "REFUND",
+                        ref.getReference() != null && !ref.getReference().isBlank() ? ref.getReference() : ("CN-" + ref.getCreditNoteId()),
+                        "Credit Note Refund (" + ref.getPaymentMethod() + ")" + (ref.getReference() != null && !ref.getReference().isBlank() ? " - " + ref.getReference() : ""),
+                        ref.getAmount(),
+                        BigDecimal.ZERO.setScale(2)
+                ));
+            }
         }
 
         entries.sort(Comparator.comparing(TxEntry::date));
