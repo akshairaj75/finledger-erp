@@ -510,6 +510,7 @@ public class DataSeeder implements ApplicationRunner {
         prefixes.put(DocType.RECEIPT, "RCT-");
         prefixes.put(DocType.PAYMENT, "PAY-");
         prefixes.put(DocType.CREDIT_NOTE, "CRN-");
+        prefixes.put(DocType.DEBIT_NOTE, "DN-");
         prefixes.put(DocType.QUOTATION, "QT-");
         prefixes.put(DocType.LEAD, "LEAD-");
         prefixes.put(DocType.OPPORTUNITY, "OPP-");

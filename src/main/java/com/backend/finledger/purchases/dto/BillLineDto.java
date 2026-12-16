@@ -14,6 +14,24 @@ public record BillLineDto(
         Long taxRateId,
         BigDecimal taxAmount,
         BigDecimal lineTotal,
-        Long costCenterId
-) {}
+        Long costCenterId,
+        Long originalBillLineId
+) {
+    public BillLineDto(
+            Long id,
+            Short lineNo,
+            Long itemId,
+            Long accountId,
+            Long warehouseId,
+            String description,
+            BigDecimal quantity,
+            BigDecimal unitPrice,
+            Long taxRateId,
+            BigDecimal taxAmount,
+            BigDecimal lineTotal,
+            Long costCenterId) {
+        this(id, lineNo, itemId, accountId, warehouseId, description, quantity, unitPrice,
+                taxRateId, taxAmount, lineTotal, costCenterId, null);
+    }
+}
 

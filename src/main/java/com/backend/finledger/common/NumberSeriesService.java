@@ -94,6 +94,7 @@ public class NumberSeriesService {
             case RECEIPT -> "RCT-{YYYY}-";
             case PAYMENT -> "PAY-{YYYY}-";
             case CREDIT_NOTE -> "CN-{YYYY}-";
+            case DEBIT_NOTE -> "DN-{YYYY}-";
             case QUOTATION -> "QT-{YYYY}-";
             case LEAD -> "LEAD-{YYYY}-";
             case OPPORTUNITY -> "OPP-{YYYY}-";

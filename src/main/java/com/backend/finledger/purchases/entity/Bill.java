@@ -71,6 +71,18 @@ public class Bill extends BaseEntity {
     @Column(name = "journal_entry_id")
     private Long journalEntryId;
 
+    @Column(name = "original_bill_id")
+    private Long originalBillId;
+
+    @Column(name = "original_bill_no", length = 30)
+    private String originalBillNo;
+
+    @Column(name = "return_reason", length = 500)
+    private String returnReason;
+
+    @Column(name = "return_inventory", nullable = false)
+    private Boolean returnInventory = Boolean.TRUE;
+
     @Transient
     private String notes;
 
@@ -245,6 +257,38 @@ public class Bill extends BaseEntity {
 
     public void setLines(List<BillLine> lines) {
         this.lines = lines;
+    }
+
+    public Long getOriginalBillId() {
+        return originalBillId;
+    }
+
+    public void setOriginalBillId(Long originalBillId) {
+        this.originalBillId = originalBillId;
+    }
+
+    public String getOriginalBillNo() {
+        return originalBillNo;
+    }
+
+    public void setOriginalBillNo(String originalBillNo) {
+        this.originalBillNo = originalBillNo;
+    }
+
+    public String getReturnReason() {
+        return returnReason;
+    }
+
+    public void setReturnReason(String returnReason) {
+        this.returnReason = returnReason;
+    }
+
+    public Boolean getReturnInventory() {
+        return returnInventory;
+    }
+
+    public void setReturnInventory(Boolean returnInventory) {
+        this.returnInventory = returnInventory;
     }
 }
 

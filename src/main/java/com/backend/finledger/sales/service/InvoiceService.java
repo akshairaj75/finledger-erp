@@ -1,6 +1,8 @@
 package com.backend.finledger.sales.service;
 
 import com.backend.finledger.common.PageResponse;
+import com.backend.finledger.sales.dto.ApplyCreditNoteRequest;
+import com.backend.finledger.sales.dto.CreditNoteApplicationDto;
 import com.backend.finledger.sales.dto.CreditNoteRefundDto;
 import com.backend.finledger.sales.dto.InvoiceDto;
 import com.backend.finledger.sales.dto.InvoiceRequest;
@@ -42,5 +44,11 @@ public interface InvoiceService {
     InvoiceDto refundCreditNote(Long creditNoteId, RefundCreditNoteRequest request);
 
     java.util.List<CreditNoteRefundDto> getCreditNoteRefunds(Long creditNoteId);
+
+    InvoiceDto applyCreditNote(Long creditNoteId, ApplyCreditNoteRequest request);
+
+    java.util.List<CreditNoteApplicationDto> getCreditNoteApplications(Long documentId);
+
+    InvoiceDto unapplyCreditNote(Long creditNoteId, Long applicationId);
 }
 

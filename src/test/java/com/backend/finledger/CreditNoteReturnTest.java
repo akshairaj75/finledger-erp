@@ -21,11 +21,13 @@ import com.backend.finledger.ledger.dto.SourceDocumentPostingRequest;
 import com.backend.finledger.ledger.entity.Account;
 import com.backend.finledger.ledger.repository.AccountRepository;
 import com.backend.finledger.ledger.service.PostingService;
+import com.backend.finledger.sales.dto.ApplyCreditNoteRequest;
 import com.backend.finledger.sales.dto.InvoiceDto;
 import com.backend.finledger.sales.dto.InvoiceLineRequest;
 import com.backend.finledger.sales.dto.InvoiceRequest;
 import com.backend.finledger.sales.dto.RefundCreditNoteRequest;
 import com.backend.finledger.sales.dto.ReturnableInvoiceLineDto;
+import com.backend.finledger.sales.entity.CreditNoteApplication;
 import com.backend.finledger.sales.entity.CreditNoteRefund;
 import com.backend.finledger.sales.entity.Customer;
 import com.backend.finledger.sales.entity.Invoice;
@@ -35,6 +37,7 @@ import com.backend.finledger.sales.entity.InvoiceStatus;
 import com.backend.finledger.sales.entity.PaymentMethod;
 import com.backend.finledger.sales.entity.ZatcaInvoiceType;
 import com.backend.finledger.sales.mapper.SalesMapper;
+import com.backend.finledger.sales.repository.CreditNoteApplicationRepository;
 import com.backend.finledger.sales.repository.CreditNoteRefundRepository;
 import com.backend.finledger.sales.repository.CustomerRepository;
 import com.backend.finledger.sales.repository.InvoiceRepository;
@@ -86,6 +89,7 @@ class CreditNoteReturnTest {
     @Mock private ZatcaConfigRepository zatcaConfigRepository;
     @Mock private BankAccountRepository bankAccountRepository;
     @Mock private CreditNoteRefundRepository creditNoteRefundRepository;
+    @Mock private CreditNoteApplicationRepository creditNoteApplicationRepository;
 
     private MockedStatic<CurrentUser> mockedCurrentUser;
     private InvoiceServiceImpl invoiceService;
@@ -114,6 +118,7 @@ class CreditNoteReturnTest {
         );
         invoiceService.setBankAccountRepository(bankAccountRepository);
         invoiceService.setCreditNoteRefundRepository(creditNoteRefundRepository);
+        invoiceService.setCreditNoteApplicationRepository(creditNoteApplicationRepository);
 
         company = new Company();
         company.setId(companyId);
@@ -484,5 +489,130 @@ class CreditNoteReturnTest {
                         PaymentMethod.BANK_TRANSFER, null, null
                 )));
         assertEquals("NOT_A_CREDIT_NOTE", ex.getCode());
+    }
+
+    @Test
+    void partialApplyCreditNoteToInvoiceUpdatesBothBalances() {
+        Invoice cn = new Invoice();
+        cn.setId(7000L);
+        cn.setCompanyId(companyId);
+        cn.setInvoiceNo("CN-00020");
+        cn.setDocType(InvoiceDocType.CREDIT_NOTE);
+        cn.setStatus(InvoiceStatus.SENT);
+        cn.setCustomerId(20L);
+        cn.setCurrencyCode("SAR");
+        cn.setTotal(new BigDecimal("345.00"));
+        cn.setAmountPaid(BigDecimal.ZERO.setScale(2));
+        cn.setBalanceDue(new BigDecimal("345.00"));
+
+        Invoice inv = new Invoice();
+        inv.setId(7001L);
+        inv.setCompanyId(companyId);
+        inv.setInvoiceNo("INV-00020");
+        inv.setDocType(InvoiceDocType.INVOICE);
+        inv.setStatus(InvoiceStatus.SENT);
+        inv.setCustomerId(20L);
+        inv.setCurrencyCode("SAR");
+        inv.setTotal(new BigDecimal("1150.00"));
+        inv.setAmountPaid(BigDecimal.ZERO.setScale(2));
+        inv.setBalanceDue(new BigDecimal("1150.00"));
+
+        when(invoiceRepository.findByCompanyIdAndId(companyId, 7000L)).thenReturn(Optional.of(cn));
+        when(invoiceRepository.findByCompanyIdAndId(companyId, 7001L)).thenReturn(Optional.of(inv));
+        when(customerRepository.findByCompanyIdAndId(companyId, 20L)).thenReturn(Optional.of(customer));
+        when(invoiceRepository.save(any(Invoice.class))).thenAnswer(i -> i.getArgument(0));
+        when(salesMapper.toInvoiceDto(any())).thenReturn(mock(InvoiceDto.class));
+        when(salesMapper.toInvoiceLineDtoList(any())).thenReturn(List.of());
+
+        invoiceService.applyCreditNote(7000L, new ApplyCreditNoteRequest(
+                7001L, LocalDate.of(2026, 12, 16), new BigDecimal("200.00"), "Partial credit apply"
+        ));
+
+        assertEquals(InvoiceStatus.PARTIAL, cn.getStatus());
+        assertEquals(0, new BigDecimal("200.00").compareTo(cn.getAmountPaid()));
+        assertEquals(0, new BigDecimal("145.00").compareTo(cn.getBalanceDue()));
+
+        assertEquals(InvoiceStatus.PARTIAL, inv.getStatus());
+        assertEquals(0, new BigDecimal("200.00").compareTo(inv.getAmountPaid()));
+        assertEquals(0, new BigDecimal("950.00").compareTo(inv.getBalanceDue()));
+        verify(creditNoteApplicationRepository, times(1)).save(any(CreditNoteApplication.class));
+    }
+
+    @Test
+    void overApplyCreditNoteRejectsExceedingInvoiceOrCreditBalance() {
+        Invoice cn = new Invoice();
+        cn.setId(7002L);
+        cn.setCompanyId(companyId);
+        cn.setDocType(InvoiceDocType.CREDIT_NOTE);
+        cn.setStatus(InvoiceStatus.SENT);
+        cn.setCustomerId(20L);
+        cn.setCurrencyCode("SAR");
+        cn.setBalanceDue(new BigDecimal("500.00"));
+
+        Invoice inv = new Invoice();
+        inv.setId(7003L);
+        inv.setCompanyId(companyId);
+        inv.setInvoiceNo("INV-00021");
+        inv.setDocType(InvoiceDocType.INVOICE);
+        inv.setStatus(InvoiceStatus.SENT);
+        inv.setCustomerId(20L);
+        inv.setCurrencyCode("SAR");
+        inv.setBalanceDue(new BigDecimal("300.00"));
+
+        when(invoiceRepository.findByCompanyIdAndId(companyId, 7002L)).thenReturn(Optional.of(cn));
+        when(invoiceRepository.findByCompanyIdAndId(companyId, 7003L)).thenReturn(Optional.of(inv));
+
+        BusinessException ex = assertThrows(BusinessException.class, () ->
+                invoiceService.applyCreditNote(7002L, new ApplyCreditNoteRequest(
+                        7003L, LocalDate.of(2026, 12, 16), new BigDecimal("400.00"), null
+                )));
+        assertEquals("APPLICATION_EXCEEDS_INVOICE_BALANCE", ex.getCode());
+    }
+
+    @Test
+    void unapplyCreditNoteRestoresBothBalances() {
+        Invoice cn = new Invoice();
+        cn.setId(7010L);
+        cn.setCompanyId(companyId);
+        cn.setDocType(InvoiceDocType.CREDIT_NOTE);
+        cn.setStatus(InvoiceStatus.PAID);
+        cn.setCustomerId(20L);
+        cn.setTotal(new BigDecimal("345.00"));
+        cn.setAmountPaid(new BigDecimal("345.00"));
+        cn.setBalanceDue(BigDecimal.ZERO.setScale(2));
+
+        Invoice inv = new Invoice();
+        inv.setId(7011L);
+        inv.setCompanyId(companyId);
+        inv.setDocType(InvoiceDocType.INVOICE);
+        inv.setStatus(InvoiceStatus.PARTIAL);
+        inv.setCustomerId(20L);
+        inv.setDueDate(LocalDate.now().plusDays(10));
+        inv.setTotal(new BigDecimal("1150.00"));
+        inv.setAmountPaid(new BigDecimal("345.00"));
+        inv.setBalanceDue(new BigDecimal("805.00"));
+
+        CreditNoteApplication app = new CreditNoteApplication();
+        app.setId(90L);
+        app.setCompanyId(companyId);
+        app.setCreditNoteId(7010L);
+        app.setInvoiceId(7011L);
+        app.setAmount(new BigDecimal("345.00"));
+
+        when(creditNoteApplicationRepository.findByCompanyIdAndId(companyId, 90L)).thenReturn(Optional.of(app));
+        when(invoiceRepository.findByCompanyIdAndId(companyId, 7010L)).thenReturn(Optional.of(cn));
+        when(invoiceRepository.findByCompanyIdAndId(companyId, 7011L)).thenReturn(Optional.of(inv));
+        when(invoiceRepository.save(any(Invoice.class))).thenAnswer(i -> i.getArgument(0));
+        when(customerRepository.findByCompanyIdAndId(companyId, 20L)).thenReturn(Optional.of(customer));
+        when(salesMapper.toInvoiceDto(any())).thenReturn(mock(InvoiceDto.class));
+        when(salesMapper.toInvoiceLineDtoList(any())).thenReturn(List.of());
+
+        invoiceService.unapplyCreditNote(7010L, 90L);
+
+        assertEquals(InvoiceStatus.SENT, cn.getStatus());
+        assertEquals(0, new BigDecimal("345.00").compareTo(cn.getBalanceDue()));
+        assertEquals(InvoiceStatus.SENT, inv.getStatus());
+        assertEquals(0, new BigDecimal("1150.00").compareTo(inv.getBalanceDue()));
+        verify(creditNoteApplicationRepository, times(1)).delete(app);
     }
 }

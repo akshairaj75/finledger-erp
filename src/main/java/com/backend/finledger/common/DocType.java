@@ -10,6 +10,7 @@ public enum DocType {
     RECEIPT,
     PAYMENT,
     CREDIT_NOTE,
+    DEBIT_NOTE,
     QUOTATION,
     LEAD,
     OPPORTUNITY,

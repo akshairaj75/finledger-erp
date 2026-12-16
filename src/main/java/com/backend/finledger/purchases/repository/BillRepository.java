@@ -63,5 +63,19 @@ public interface BillRepository extends JpaRepository<Bill, Long> {
             @Param("companyId") Long companyId,
             @Param("fromDate") LocalDate fromDate,
             @Param("toDate") LocalDate toDate);
+
+    @Query("SELECT l.originalBillLineId, COALESCE(SUM(l.quantity), 0) " +
+           "FROM BillLine l JOIN l.bill b " +
+           "WHERE b.companyId = :companyId " +
+           "AND b.docType = 'DEBIT_NOTE' " +
+           "AND b.status <> 'VOID' " +
+           "AND b.originalBillId = :originalBillId " +
+           "AND (:excludeBillId IS NULL OR b.id <> :excludeBillId) " +
+           "AND l.originalBillLineId IS NOT NULL " +
+           "GROUP BY l.originalBillLineId")
+    List<Object[]> sumDebitedQuantitiesByOriginalLine(
+            @Param("companyId") Long companyId,
+            @Param("originalBillId") Long originalBillId,
+            @Param("excludeBillId") Long excludeBillId);
 }
 

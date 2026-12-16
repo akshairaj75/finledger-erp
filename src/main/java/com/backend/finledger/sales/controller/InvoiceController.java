@@ -2,6 +2,8 @@ package com.backend.finledger.sales.controller;
 
 import com.backend.finledger.common.PageResponse;
 import com.backend.finledger.common.VoidRequest;
+import com.backend.finledger.sales.dto.ApplyCreditNoteRequest;
+import com.backend.finledger.sales.dto.CreditNoteApplicationDto;
 import com.backend.finledger.sales.dto.CreditNoteRefundDto;
 import com.backend.finledger.sales.dto.InvoiceDto;
 import com.backend.finledger.sales.dto.InvoiceRequest;
@@ -111,6 +113,28 @@ public class InvoiceController {
     @PreAuthorize("hasAuthority('INVOICE_VIEW')")
     public ResponseEntity<java.util.List<CreditNoteRefundDto>> getCreditNoteRefunds(@PathVariable Long id) {
         return ResponseEntity.ok(invoiceService.getCreditNoteRefunds(id));
+    }
+
+    @PostMapping("/{id}/apply")
+    @PreAuthorize("hasAuthority('INVOICE_SEND')")
+    public ResponseEntity<InvoiceDto> applyCreditNote(
+            @PathVariable Long id,
+            @Valid @RequestBody ApplyCreditNoteRequest request) {
+        return ResponseEntity.ok(invoiceService.applyCreditNote(id, request));
+    }
+
+    @GetMapping("/{id}/applications")
+    @PreAuthorize("hasAuthority('INVOICE_VIEW')")
+    public ResponseEntity<java.util.List<CreditNoteApplicationDto>> getCreditNoteApplications(@PathVariable Long id) {
+        return ResponseEntity.ok(invoiceService.getCreditNoteApplications(id));
+    }
+
+    @DeleteMapping("/{id}/applications/{applicationId}")
+    @PreAuthorize("hasAuthority('INVOICE_SEND')")
+    public ResponseEntity<InvoiceDto> unapplyCreditNote(
+            @PathVariable Long id,
+            @PathVariable Long applicationId) {
+        return ResponseEntity.ok(invoiceService.unapplyCreditNote(id, applicationId));
     }
 
     @GetMapping("/{id}/pdf")

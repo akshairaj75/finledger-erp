@@ -28,6 +28,37 @@ public record BillDto(
         BillStatus status,
         Long journalEntryId,
         String notes,
-        List<BillLineDto> lines
-) {}
+        List<BillLineDto> lines,
+        Long originalBillId,
+        String originalBillNo,
+        String returnReason,
+        Boolean returnInventory
+) {
+    public BillDto(
+            Long id,
+            Long companyId,
+            String billNo,
+            String vendorInvoiceNo,
+            BillDocType docType,
+            Long vendorId,
+            String vendorName,
+            String vendorCode,
+            LocalDate billDate,
+            LocalDate dueDate,
+            String currencyCode,
+            BigDecimal exchangeRate,
+            BigDecimal subtotal,
+            BigDecimal taxTotal,
+            BigDecimal total,
+            BigDecimal amountPaid,
+            BigDecimal balanceDue,
+            BillStatus status,
+            Long journalEntryId,
+            String notes,
+            List<BillLineDto> lines) {
+        this(id, companyId, billNo, vendorInvoiceNo, docType, vendorId, vendorName, vendorCode,
+                billDate, dueDate, currencyCode, exchangeRate, subtotal, taxTotal, total,
+                amountPaid, balanceDue, status, journalEntryId, notes, lines, null, null, null, Boolean.TRUE);
+    }
+}
 

@@ -2,8 +2,13 @@ package com.backend.finledger.purchases.controller;
 
 import com.backend.finledger.common.PageResponse;
 import com.backend.finledger.common.VoidRequest;
+import com.backend.finledger.purchases.dto.ApplyDebitNoteRequest;
 import com.backend.finledger.purchases.dto.BillDto;
 import com.backend.finledger.purchases.dto.BillRequest;
+import com.backend.finledger.purchases.dto.DebitNoteApplicationDto;
+import com.backend.finledger.purchases.dto.DebitNoteRefundDto;
+import com.backend.finledger.purchases.dto.RefundDebitNoteRequest;
+import com.backend.finledger.purchases.dto.ReturnableBillLineDto;
 import com.backend.finledger.purchases.entity.BillStatus;
 import com.backend.finledger.purchases.service.BillService;
 import jakarta.validation.Valid;
@@ -62,6 +67,48 @@ public class BillController {
     @PreAuthorize("hasAuthority('BILL_APPROVE')")
     public ResponseEntity<BillDto> approveBill(@PathVariable Long id) {
         return ResponseEntity.ok(billService.approveBill(id));
+    }
+
+    @GetMapping("/{id}/returnable-lines")
+    @PreAuthorize("hasAuthority('BILL_VIEW')")
+    public ResponseEntity<java.util.List<ReturnableBillLineDto>> getReturnableLines(@PathVariable Long id) {
+        return ResponseEntity.ok(billService.getReturnableLines(id));
+    }
+
+    @PostMapping("/{id}/refund")
+    @PreAuthorize("hasAuthority('BILL_APPROVE')")
+    public ResponseEntity<BillDto> refundDebitNote(
+            @PathVariable Long id,
+            @Valid @RequestBody RefundDebitNoteRequest request) {
+        return ResponseEntity.ok(billService.refundDebitNote(id, request));
+    }
+
+    @GetMapping("/{id}/refunds")
+    @PreAuthorize("hasAuthority('BILL_VIEW')")
+    public ResponseEntity<java.util.List<DebitNoteRefundDto>> getDebitNoteRefunds(@PathVariable Long id) {
+        return ResponseEntity.ok(billService.getDebitNoteRefunds(id));
+    }
+
+    @PostMapping("/{id}/apply")
+    @PreAuthorize("hasAuthority('BILL_APPROVE')")
+    public ResponseEntity<BillDto> applyDebitNote(
+            @PathVariable Long id,
+            @Valid @RequestBody ApplyDebitNoteRequest request) {
+        return ResponseEntity.ok(billService.applyDebitNote(id, request));
+    }
+
+    @GetMapping("/{id}/applications")
+    @PreAuthorize("hasAuthority('BILL_VIEW')")
+    public ResponseEntity<java.util.List<DebitNoteApplicationDto>> getDebitNoteApplications(@PathVariable Long id) {
+        return ResponseEntity.ok(billService.getDebitNoteApplications(id));
+    }
+
+    @DeleteMapping("/{id}/applications/{applicationId}")
+    @PreAuthorize("hasAuthority('BILL_APPROVE')")
+    public ResponseEntity<BillDto> unapplyDebitNote(
+            @PathVariable Long id,
+            @PathVariable Long applicationId) {
+        return ResponseEntity.ok(billService.unapplyDebitNote(id, applicationId));
     }
 
     @PostMapping("/{id}/void")

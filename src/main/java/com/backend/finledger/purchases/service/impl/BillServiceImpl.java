@@ -24,16 +24,27 @@ import com.backend.finledger.ledger.entity.JournalSourceType;
 import com.backend.finledger.ledger.entity.PartyType;
 import com.backend.finledger.ledger.repository.AccountRepository;
 import com.backend.finledger.ledger.service.PostingService;
+import com.backend.finledger.banking.entity.BankAccount;
+import com.backend.finledger.banking.repository.BankAccountRepository;
+import com.backend.finledger.purchases.dto.ApplyDebitNoteRequest;
 import com.backend.finledger.purchases.dto.BillDto;
 import com.backend.finledger.purchases.dto.BillLineRequest;
 import com.backend.finledger.purchases.dto.BillRequest;
+import com.backend.finledger.purchases.dto.DebitNoteApplicationDto;
+import com.backend.finledger.purchases.dto.DebitNoteRefundDto;
+import com.backend.finledger.purchases.dto.RefundDebitNoteRequest;
+import com.backend.finledger.purchases.dto.ReturnableBillLineDto;
 import com.backend.finledger.purchases.entity.Bill;
 import com.backend.finledger.purchases.entity.BillDocType;
 import com.backend.finledger.purchases.entity.BillLine;
 import com.backend.finledger.purchases.entity.BillStatus;
+import com.backend.finledger.purchases.entity.DebitNoteApplication;
+import com.backend.finledger.purchases.entity.DebitNoteRefund;
 import com.backend.finledger.purchases.entity.Vendor;
 import com.backend.finledger.purchases.mapper.PurchasesMapper;
 import com.backend.finledger.purchases.repository.BillRepository;
+import com.backend.finledger.purchases.repository.DebitNoteApplicationRepository;
+import com.backend.finledger.purchases.repository.DebitNoteRefundRepository;
 import com.backend.finledger.purchases.repository.VendorRepository;
 import com.backend.finledger.purchases.service.BillService;
 import com.backend.finledger.security.CurrentUser;
@@ -72,6 +83,27 @@ public class BillServiceImpl implements BillService {
 
     @Autowired(required = false)
     private ExchangeRateRepository exchangeRateRepository;
+
+    @Autowired(required = false)
+    private BankAccountRepository bankAccountRepository;
+
+    @Autowired(required = false)
+    private DebitNoteRefundRepository debitNoteRefundRepository;
+
+    @Autowired(required = false)
+    private DebitNoteApplicationRepository debitNoteApplicationRepository;
+
+    public void setBankAccountRepository(BankAccountRepository bankAccountRepository) {
+        this.bankAccountRepository = bankAccountRepository;
+    }
+
+    public void setDebitNoteRefundRepository(DebitNoteRefundRepository debitNoteRefundRepository) {
+        this.debitNoteRefundRepository = debitNoteRefundRepository;
+    }
+
+    public void setDebitNoteApplicationRepository(DebitNoteApplicationRepository debitNoteApplicationRepository) {
+        this.debitNoteApplicationRepository = debitNoteApplicationRepository;
+    }
 
     public BillServiceImpl(BillRepository billRepository,
                            VendorRepository vendorRepository,
@@ -145,6 +177,13 @@ public class BillServiceImpl implements BillService {
         bill.setExchangeRate(exchangeRate);
         bill.setStatus(BillStatus.DRAFT);
         bill.setNotes(request.notes());
+        bill.setReturnReason(request.returnReason());
+        bill.setReturnInventory(request.returnInventory() != null ? request.returnInventory() : Boolean.TRUE);
+
+        if (bill.getDocType() == BillDocType.DEBIT_NOTE && request.originalBillId() != null) {
+            validateAndBindOriginalBill(companyId, bill, request, null);
+            vendor = vendorRepository.findByCompanyIdAndId(companyId, bill.getVendorId()).orElse(vendor);
+        }
 
         populateAndCalculateLines(bill, request.lines(), companyId);
 
@@ -194,6 +233,17 @@ public class BillServiceImpl implements BillService {
             bill.setExchangeRate(request.exchangeRate());
         }
         bill.setNotes(request.notes());
+        if (request.returnReason() != null) {
+            bill.setReturnReason(request.returnReason());
+        }
+        if (request.returnInventory() != null) {
+            bill.setReturnInventory(request.returnInventory());
+        }
+
+        if (bill.getDocType() == BillDocType.DEBIT_NOTE && request.originalBillId() != null) {
+            validateAndBindOriginalBill(companyId, bill, request, bill.getId());
+            vendor = vendorRepository.findByCompanyIdAndId(companyId, bill.getVendorId()).orElse(vendor);
+        }
 
         bill.clearLines();
         populateAndCalculateLines(bill, request.lines(), companyId);
@@ -257,7 +307,7 @@ public class BillServiceImpl implements BillService {
         Vendor vendor = vendorRepository.findByCompanyIdAndId(companyId, bill.getVendorId())
                 .orElseThrow(() -> new BusinessException("VENDOR_NOT_FOUND", "Vendor not found for id: " + bill.getVendorId()));
 
-        DocType numberSeriesDocType = DocType.BILL;
+        DocType numberSeriesDocType = (bill.getDocType() == BillDocType.DEBIT_NOTE) ? DocType.DEBIT_NOTE : DocType.BILL;
         String generatedNo = numberSeriesService.generateNextNumber(companyId, numberSeriesDocType);
         bill.setBillNo(generatedNo);
         bill.setStatus(BillStatus.APPROVED);
@@ -341,6 +391,10 @@ public class BillServiceImpl implements BillService {
             ));
         } else {
             // DEBIT NOTE
+            if (bill.getOriginalBillId() != null) {
+                validateReturnQuantitiesForPosting(companyId, bill);
+            }
+
             // Dr Accounts Payable (total)
             // Cr Expense/Inventory per line (net amount)
             // Cr Input VAT (tax amount)
@@ -386,6 +440,26 @@ public class BillServiceImpl implements BillService {
                             null,
                             null
                     ));
+                }
+
+                // If inventory item and returnInventory is true, issue stock back to supplier
+                if (Boolean.TRUE.equals(bill.getReturnInventory()) && line.getItemId() != null) {
+                    itemRepository.findByCompanyIdAndId(companyId, line.getItemId()).ifPresent(item -> {
+                        if (item.getItemType() == ItemType.INVENTORY) {
+                            Long whId = resolveWarehouseId(companyId, line.getWarehouseId());
+                            stockService.issueStock(
+                                    companyId,
+                                    item.getId(),
+                                    whId,
+                                    line.getQuantity(),
+                                    MovementType.PURCHASE_RETURN,
+                                    StockSourceType.BILL,
+                                    bill.getId(),
+                                    line.getId(),
+                                    null
+                            );
+                        }
+                    });
                 }
             }
         }
@@ -435,7 +509,7 @@ public class BillServiceImpl implements BillService {
                 postingService.reverseJournalEntry(bill.getJournalEntryId(), reason != null ? reason : "Bill voided");
             }
 
-            // Reverse stock receipt if inventory items were purchased
+            // Reverse stock receipt if inventory items were purchased or returned
             if (bill.getDocType() == BillDocType.BILL) {
                 for (BillLine line : bill.getLines()) {
                     if (line.getItemId() != null) {
@@ -457,6 +531,32 @@ public class BillServiceImpl implements BillService {
                         });
                     }
                 }
+            } else if (bill.getDocType() == BillDocType.DEBIT_NOTE
+                    && Boolean.TRUE.equals(bill.getReturnInventory())) {
+                for (BillLine line : bill.getLines()) {
+                    if (line.getItemId() != null) {
+                        itemRepository.findByCompanyIdAndId(companyId, line.getItemId()).ifPresent(item -> {
+                            if (item.getItemType() == ItemType.INVENTORY) {
+                                Long whId = resolveWarehouseId(companyId, line.getWarehouseId());
+                                BigDecimal effectiveRate = (bill.getExchangeRate() != null && bill.getExchangeRate().compareTo(BigDecimal.ZERO) > 0)
+                                        ? bill.getExchangeRate() : BigDecimal.ONE;
+                                BigDecimal baseUnitCost = line.getUnitPrice().multiply(effectiveRate).setScale(4, RoundingMode.HALF_UP);
+                                stockService.receiveStock(
+                                        companyId,
+                                        item.getId(),
+                                        whId,
+                                        line.getQuantity(),
+                                        baseUnitCost,
+                                        MovementType.PURCHASE,
+                                        StockSourceType.BILL,
+                                        bill.getId(),
+                                        line.getId(),
+                                        null
+                                );
+                            }
+                        });
+                    }
+                }
             }
         }
 
@@ -466,6 +566,460 @@ public class BillServiceImpl implements BillService {
         Bill saved = billRepository.save(bill);
         Vendor vendor = vendorRepository.findByCompanyIdAndId(companyId, bill.getVendorId()).orElse(null);
         return mapToDtoWithVendor(saved, vendor);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize("hasAuthority('BILL_VIEW')")
+    public List<ReturnableBillLineDto> getReturnableLines(Long originalBillId) {
+        Long companyId = CurrentUser.getCompanyId();
+        Bill original = billRepository.findByCompanyIdAndId(companyId, originalBillId)
+                .orElseThrow(() -> new BusinessException("BILL_NOT_FOUND", "Bill not found with id: " + originalBillId));
+
+        if (original.getDocType() != BillDocType.BILL
+                || original.getStatus() == BillStatus.DRAFT
+                || original.getStatus() == BillStatus.VOID) {
+            throw new BusinessException("INVALID_ORIGINAL_BILL",
+                    "Debit notes can only be created against an approved purchase bill.");
+        }
+
+        java.util.Map<Long, BigDecimal> returnedMap = getReturnedQuantityMap(companyId, originalBillId, null);
+        List<ReturnableBillLineDto> result = new ArrayList<>();
+        for (BillLine line : original.getLines()) {
+            BigDecimal origQty = line.getQuantity() != null ? line.getQuantity() : BigDecimal.ZERO;
+            BigDecimal returnedQty = returnedMap.getOrDefault(line.getId(), BigDecimal.ZERO);
+            BigDecimal remainingQty = origQty.subtract(returnedQty);
+            if (remainingQty.compareTo(BigDecimal.ZERO) < 0) {
+                remainingQty = BigDecimal.ZERO;
+            }
+            result.add(new ReturnableBillLineDto(
+                    line.getId(),
+                    line.getLineNo(),
+                    line.getItemId(),
+                    line.getAccountId(),
+                    line.getWarehouseId(),
+                    line.getDescription(),
+                    origQty,
+                    returnedQty,
+                    remainingQty,
+                    line.getUnitPrice(),
+                    line.getTaxRateId(),
+                    line.getCostCenterId()
+            ));
+        }
+        return result;
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasAuthority('BILL_APPROVE')")
+    public BillDto refundDebitNote(Long debitNoteId, RefundDebitNoteRequest request) {
+        Long companyId = CurrentUser.getCompanyId();
+
+        if (bankAccountRepository == null || debitNoteRefundRepository == null) {
+            throw new BusinessException("REFUND_NOT_CONFIGURED", "Refund repositories are not available.");
+        }
+
+        Bill debitNote = billRepository.findByCompanyIdAndId(companyId, debitNoteId)
+                .orElseThrow(() -> new BusinessException("BILL_NOT_FOUND", "Debit note not found with id: " + debitNoteId));
+
+        if (debitNote.getDocType() != BillDocType.DEBIT_NOTE) {
+            throw new BusinessException("NOT_A_DEBIT_NOTE",
+                    "Vendor refunds can only be recorded against DEBIT_NOTE documents. Document type: " + debitNote.getDocType());
+        }
+
+        if (debitNote.getStatus() != BillStatus.APPROVED && debitNote.getStatus() != BillStatus.PARTIAL) {
+            throw new BusinessException("INVALID_STATUS",
+                    "Only open approved debit notes (APPROVED or PARTIAL) can be refunded. Current status: " + debitNote.getStatus());
+        }
+
+        BigDecimal amount = request.amount().setScale(2, RoundingMode.HALF_UP);
+        BigDecimal balanceDue = debitNote.getBalanceDue() != null ? debitNote.getBalanceDue() : BigDecimal.ZERO;
+        if (amount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException("INVALID_AMOUNT", "Refund amount must be greater than zero.");
+        }
+        if (amount.compareTo(balanceDue) > 0) {
+            throw new BusinessException("REFUND_EXCEEDS_BALANCE",
+                    "Refund amount (" + amount + ") exceeds remaining debit note balance (" + balanceDue + ").");
+        }
+
+        BankAccount bankAccount = bankAccountRepository.findByCompanyIdAndId(companyId, request.bankAccountId())
+                .orElseThrow(() -> new BusinessException("BANK_ACCOUNT_NOT_FOUND",
+                        "Bank / cash account not found with id: " + request.bankAccountId()));
+        if (Boolean.FALSE.equals(bankAccount.getIsActive())) {
+            throw new BusinessException("BANK_ACCOUNT_INACTIVE",
+                    "Selected bank / cash account is inactive: " + bankAccount.getName());
+        }
+
+        Vendor vendor = vendorRepository.findByCompanyIdAndId(companyId, debitNote.getVendorId())
+                .orElseThrow(() -> new BusinessException("VENDOR_NOT_FOUND",
+                        "Vendor not found with id: " + debitNote.getVendorId()));
+
+        String refSuffix = (request.reference() != null && !request.reference().isBlank())
+                ? " (" + request.reference().trim() + ")" : "";
+        List<JournalLineRequest> journalLines = List.of(
+                new JournalLineRequest(
+                        bankAccount.getGlAccountId(),
+                        null,
+                        "Vendor Refund - " + vendor.getName() + " (#" + debitNote.getBillNo() + ")" + refSuffix,
+                        amount,
+                        BigDecimal.ZERO,
+                        null,
+                        null
+                ),
+                new JournalLineRequest(
+                        vendor.getApAccountId(),
+                        null,
+                        "Refund - Debit Note #" + debitNote.getBillNo() + refSuffix,
+                        BigDecimal.ZERO,
+                        amount,
+                        PartyType.VENDOR,
+                        vendor.getId()
+                )
+        );
+
+        SourceDocumentPostingRequest postingRequest = new SourceDocumentPostingRequest(
+                JournalSourceType.BILL,
+                debitNote.getId(),
+                request.refundDate(),
+                debitNote.getBillNo(),
+                "Vendor Refund for Debit Note " + debitNote.getBillNo() + " - " + vendor.getName() + refSuffix,
+                debitNote.getCurrencyCode(),
+                debitNote.getExchangeRate(),
+                journalLines
+        );
+
+        JournalEntryDto postedJe = postingService.postDocument(postingRequest);
+
+        DebitNoteRefund refund = new DebitNoteRefund();
+        refund.setCompanyId(companyId);
+        refund.setDebitNoteId(debitNote.getId());
+        refund.setBankAccountId(bankAccount.getId());
+        refund.setJournalEntryId(postedJe.id());
+        refund.setRefundDate(request.refundDate());
+        refund.setAmount(amount);
+        refund.setPaymentMethod(request.paymentMethod());
+        refund.setReference(request.reference() != null ? request.reference().trim() : null);
+        refund.setNotes(request.notes() != null ? request.notes().trim() : null);
+        debitNoteRefundRepository.save(refund);
+
+        BigDecimal prevPaid = debitNote.getAmountPaid() != null ? debitNote.getAmountPaid() : BigDecimal.ZERO;
+        BigDecimal newPaid = prevPaid.add(amount).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal newBalance = debitNote.getTotal().subtract(newPaid).setScale(2, RoundingMode.HALF_UP);
+        if (newBalance.compareTo(BigDecimal.ZERO) < 0) {
+            newBalance = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        }
+        debitNote.setAmountPaid(newPaid);
+        debitNote.setBalanceDue(newBalance);
+        debitNote.setStatus(newBalance.compareTo(BigDecimal.ZERO) == 0 ? BillStatus.PAID : BillStatus.PARTIAL);
+
+        Bill saved = billRepository.save(debitNote);
+        return mapToDtoWithVendor(saved, vendor);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize("hasAuthority('BILL_VIEW')")
+    public List<DebitNoteRefundDto> getDebitNoteRefunds(Long debitNoteId) {
+        Long companyId = CurrentUser.getCompanyId();
+        if (debitNoteRefundRepository == null) {
+            return List.of();
+        }
+        billRepository.findByCompanyIdAndId(companyId, debitNoteId)
+                .orElseThrow(() -> new BusinessException("BILL_NOT_FOUND", "Debit note not found with id: " + debitNoteId));
+
+        List<DebitNoteRefund> refunds = debitNoteRefundRepository
+                .findByCompanyIdAndDebitNoteIdOrderByRefundDateDescIdDesc(companyId, debitNoteId);
+        List<DebitNoteRefundDto> dtos = new ArrayList<>();
+        for (DebitNoteRefund r : refunds) {
+            String bankName = null;
+            if (bankAccountRepository != null) {
+                bankName = bankAccountRepository.findByCompanyIdAndId(companyId, r.getBankAccountId())
+                        .map(BankAccount::getName)
+                        .orElse(null);
+            }
+            dtos.add(new DebitNoteRefundDto(
+                    r.getId(),
+                    r.getDebitNoteId(),
+                    r.getBankAccountId(),
+                    bankName,
+                    r.getJournalEntryId(),
+                    r.getRefundDate(),
+                    r.getAmount(),
+                    r.getPaymentMethod(),
+                    r.getReference(),
+                    r.getNotes()
+            ));
+        }
+        return dtos;
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasAuthority('BILL_APPROVE')")
+    public BillDto applyDebitNote(Long debitNoteId, ApplyDebitNoteRequest request) {
+        Long companyId = CurrentUser.getCompanyId();
+
+        if (debitNoteApplicationRepository == null) {
+            throw new BusinessException("APPLICATION_NOT_CONFIGURED", "Debit note application repository is not available.");
+        }
+
+        Bill debitNote = billRepository.findByCompanyIdAndId(companyId, debitNoteId)
+                .orElseThrow(() -> new BusinessException("BILL_NOT_FOUND", "Debit note not found with id: " + debitNoteId));
+
+        if (debitNote.getDocType() != BillDocType.DEBIT_NOTE) {
+            throw new BusinessException("NOT_A_DEBIT_NOTE",
+                    "Only DEBIT_NOTE documents can be applied. Document type: " + debitNote.getDocType());
+        }
+        if (debitNote.getStatus() != BillStatus.APPROVED && debitNote.getStatus() != BillStatus.PARTIAL) {
+            throw new BusinessException("INVALID_STATUS",
+                    "Debit note must be open (APPROVED or PARTIAL) to apply. Current status: " + debitNote.getStatus());
+        }
+
+        Bill targetBill = billRepository.findByCompanyIdAndId(companyId, request.billId())
+                .orElseThrow(() -> new BusinessException("BILL_NOT_FOUND", "Target bill not found with id: " + request.billId()));
+
+        if (targetBill.getDocType() != BillDocType.BILL) {
+            throw new BusinessException("INVALID_TARGET_DOCUMENT",
+                    "Debit note can only be applied to a BILL, not " + targetBill.getDocType());
+        }
+        if (targetBill.getStatus() != BillStatus.APPROVED
+                && targetBill.getStatus() != BillStatus.PARTIAL
+                && targetBill.getStatus() != BillStatus.OVERDUE) {
+            throw new BusinessException("INVALID_BILL_STATUS",
+                    "Target bill #" + targetBill.getBillNo() + " is not open (status: " + targetBill.getStatus() + ").");
+        }
+        if (!debitNote.getVendorId().equals(targetBill.getVendorId())) {
+            throw new BusinessException("VENDOR_MISMATCH",
+                    "Debit note and target bill must belong to the same vendor.");
+        }
+        if (debitNote.getCurrencyCode() != null && targetBill.getCurrencyCode() != null
+                && !debitNote.getCurrencyCode().equalsIgnoreCase(targetBill.getCurrencyCode())) {
+            throw new BusinessException("CURRENCY_MISMATCH",
+                    "Debit note currency (" + debitNote.getCurrencyCode() + ") does not match bill currency (" + targetBill.getCurrencyCode() + ").");
+        }
+
+        BigDecimal amount = request.amount().setScale(2, RoundingMode.HALF_UP);
+        BigDecimal dnBalance = debitNote.getBalanceDue() != null ? debitNote.getBalanceDue() : BigDecimal.ZERO;
+        BigDecimal billBalance = targetBill.getBalanceDue() != null ? targetBill.getBalanceDue() : BigDecimal.ZERO;
+
+        if (amount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException("INVALID_AMOUNT", "Application amount must be greater than zero.");
+        }
+        if (amount.compareTo(dnBalance) > 0) {
+            throw new BusinessException("APPLICATION_EXCEEDS_DEBIT_BALANCE",
+                    "Amount (" + amount + ") exceeds remaining debit note balance (" + dnBalance + ").");
+        }
+        if (amount.compareTo(billBalance) > 0) {
+            throw new BusinessException("APPLICATION_EXCEEDS_BILL_BALANCE",
+                    "Amount (" + amount + ") exceeds bill #" + targetBill.getBillNo() + " balance due (" + billBalance + ").");
+        }
+
+        // Update Debit Note balances
+        BigDecimal dnPaid = (debitNote.getAmountPaid() != null ? debitNote.getAmountPaid() : BigDecimal.ZERO)
+                .add(amount).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal dnNewBal = debitNote.getTotal().subtract(dnPaid).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+        debitNote.setAmountPaid(dnPaid);
+        debitNote.setBalanceDue(dnNewBal);
+        debitNote.setStatus(dnNewBal.compareTo(BigDecimal.ZERO) == 0 ? BillStatus.PAID : BillStatus.PARTIAL);
+
+        // Update Target Bill balances
+        BigDecimal billPaid = (targetBill.getAmountPaid() != null ? targetBill.getAmountPaid() : BigDecimal.ZERO)
+                .add(amount).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal billNewBal = targetBill.getTotal().subtract(billPaid).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+        targetBill.setAmountPaid(billPaid);
+        targetBill.setBalanceDue(billNewBal);
+        targetBill.setStatus(billNewBal.compareTo(BigDecimal.ZERO) == 0 ? BillStatus.PAID : BillStatus.PARTIAL);
+
+        billRepository.save(targetBill);
+        Bill savedDn = billRepository.save(debitNote);
+
+        DebitNoteApplication app = new DebitNoteApplication();
+        app.setCompanyId(companyId);
+        app.setDebitNoteId(debitNote.getId());
+        app.setBillId(targetBill.getId());
+        app.setAppliedDate(request.appliedDate());
+        app.setAmount(amount);
+        app.setNotes(request.notes() != null ? request.notes().trim() : null);
+        debitNoteApplicationRepository.save(app);
+
+        Vendor vendor = vendorRepository.findByCompanyIdAndId(companyId, debitNote.getVendorId()).orElse(null);
+        return mapToDtoWithVendor(savedDn, vendor);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize("hasAuthority('BILL_VIEW')")
+    public List<DebitNoteApplicationDto> getDebitNoteApplications(Long documentId) {
+        Long companyId = CurrentUser.getCompanyId();
+        if (debitNoteApplicationRepository == null) {
+            return List.of();
+        }
+        billRepository.findByCompanyIdAndId(companyId, documentId)
+                .orElseThrow(() -> new BusinessException("BILL_NOT_FOUND", "Document not found with id: " + documentId));
+
+        List<DebitNoteApplication> apps = debitNoteApplicationRepository.findByCompanyIdAndDocumentId(companyId, documentId);
+        List<DebitNoteApplicationDto> dtos = new ArrayList<>();
+        for (DebitNoteApplication a : apps) {
+            String dnNo = billRepository.findByCompanyIdAndId(companyId, a.getDebitNoteId())
+                    .map(Bill::getBillNo).orElse("#" + a.getDebitNoteId());
+            String billNo = billRepository.findByCompanyIdAndId(companyId, a.getBillId())
+                    .map(Bill::getBillNo).orElse("#" + a.getBillId());
+            dtos.add(new DebitNoteApplicationDto(
+                    a.getId(), a.getDebitNoteId(), dnNo, a.getBillId(), billNo,
+                    a.getAppliedDate(), a.getAmount(), a.getNotes()
+            ));
+        }
+        return dtos;
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasAuthority('BILL_APPROVE')")
+    public BillDto unapplyDebitNote(Long debitNoteId, Long applicationId) {
+        Long companyId = CurrentUser.getCompanyId();
+        if (debitNoteApplicationRepository == null) {
+            throw new BusinessException("APPLICATION_NOT_CONFIGURED", "Debit note application repository is not available.");
+        }
+
+        DebitNoteApplication app = debitNoteApplicationRepository.findByCompanyIdAndId(companyId, applicationId)
+                .orElseThrow(() -> new BusinessException("APPLICATION_NOT_FOUND", "Application not found with id: " + applicationId));
+
+        if (!app.getDebitNoteId().equals(debitNoteId) && !app.getBillId().equals(debitNoteId)) {
+            throw new BusinessException("APPLICATION_MISMATCH", "Application does not belong to document id: " + debitNoteId);
+        }
+
+        Bill dn = billRepository.findByCompanyIdAndId(companyId, app.getDebitNoteId())
+                .orElseThrow(() -> new BusinessException("BILL_NOT_FOUND", "Debit note not found"));
+        Bill bill = billRepository.findByCompanyIdAndId(companyId, app.getBillId())
+                .orElseThrow(() -> new BusinessException("BILL_NOT_FOUND", "Bill not found"));
+
+        BigDecimal amt = app.getAmount();
+        BigDecimal dnPaid = (dn.getAmountPaid() != null ? dn.getAmountPaid() : BigDecimal.ZERO)
+                .subtract(amt).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal dnBal = dn.getTotal().subtract(dnPaid).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+        dn.setAmountPaid(dnPaid);
+        dn.setBalanceDue(dnBal);
+        dn.setStatus(dnPaid.compareTo(BigDecimal.ZERO) > 0 ? BillStatus.PARTIAL : BillStatus.APPROVED);
+
+        BigDecimal billPaid = (bill.getAmountPaid() != null ? bill.getAmountPaid() : BigDecimal.ZERO)
+                .subtract(amt).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal billBal = bill.getTotal().subtract(billPaid).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+        bill.setAmountPaid(billPaid);
+        bill.setBalanceDue(billBal);
+        bill.setStatus(billPaid.compareTo(BigDecimal.ZERO) > 0
+                ? BillStatus.PARTIAL
+                : (bill.getDueDate() != null && bill.getDueDate().isBefore(LocalDate.now()) ? BillStatus.OVERDUE : BillStatus.APPROVED));
+
+        billRepository.save(bill);
+        Bill savedDn = billRepository.save(dn);
+        debitNoteApplicationRepository.delete(app);
+
+        Bill returnDoc = savedDn.getId().equals(debitNoteId) ? savedDn : bill;
+        Vendor vendor = vendorRepository.findByCompanyIdAndId(companyId, returnDoc.getVendorId()).orElse(null);
+        return mapToDtoWithVendor(returnDoc, vendor);
+    }
+
+    private java.util.Map<Long, BigDecimal> getReturnedQuantityMap(Long companyId, Long originalBillId, Long excludeBillId) {
+        java.util.Map<Long, BigDecimal> returnedMap = new java.util.HashMap<>();
+        List<Object[]> rows = billRepository.sumDebitedQuantitiesByOriginalLine(companyId, originalBillId, excludeBillId);
+        if (rows != null) {
+            for (Object[] row : rows) {
+                if (row != null && row.length >= 2 && row[0] instanceof Long lineId && row[1] != null) {
+                    BigDecimal qty = row[1] instanceof BigDecimal bd ? bd : new BigDecimal(row[1].toString());
+                    returnedMap.put(lineId, qty);
+                }
+            }
+        }
+        return returnedMap;
+    }
+
+    private void validateAndBindOriginalBill(Long companyId, Bill debitNote, BillRequest request, Long excludeBillId) {
+        Bill original = billRepository.findByCompanyIdAndId(companyId, request.originalBillId())
+                .orElseThrow(() -> new BusinessException("ORIGINAL_BILL_NOT_FOUND",
+                        "Original bill not found with id: " + request.originalBillId()));
+
+        if (original.getDocType() != BillDocType.BILL) {
+            throw new BusinessException("INVALID_ORIGINAL_BILL",
+                    "Debit note must reference a BILL, not " + original.getDocType());
+        }
+        if (original.getStatus() == BillStatus.DRAFT || original.getStatus() == BillStatus.VOID) {
+            throw new BusinessException("INVALID_ORIGINAL_BILL",
+                    "Original bill must be approved (not DRAFT or VOID). Current status: " + original.getStatus());
+        }
+
+        debitNote.setOriginalBillId(original.getId());
+        debitNote.setOriginalBillNo(original.getBillNo());
+        debitNote.setVendorId(original.getVendorId());
+        debitNote.setCurrencyCode(original.getCurrencyCode());
+        debitNote.setExchangeRate(original.getExchangeRate());
+
+        java.util.Map<Long, BillLine> originalLinesById = new java.util.HashMap<>();
+        for (BillLine ol : original.getLines()) {
+            originalLinesById.put(ol.getId(), ol);
+        }
+
+        java.util.Map<Long, BigDecimal> returnedMap = getReturnedQuantityMap(companyId, original.getId(), excludeBillId);
+        java.util.Map<Long, BigDecimal> requestedByOriginalLine = new java.util.HashMap<>();
+
+        for (BillLineRequest lr : request.lines()) {
+            if (lr.originalBillLineId() == null) {
+                continue;
+            }
+            BillLine origLine = originalLinesById.get(lr.originalBillLineId());
+            if (origLine == null) {
+                throw new BusinessException("ORIGINAL_LINE_NOT_FOUND",
+                        "Original bill line " + lr.originalBillLineId() + " does not belong to bill " + original.getBillNo());
+            }
+            BigDecimal newTotal = requestedByOriginalLine
+                    .getOrDefault(origLine.getId(), BigDecimal.ZERO)
+                    .add(lr.quantity());
+            requestedByOriginalLine.put(origLine.getId(), newTotal);
+
+            BigDecimal alreadyReturned = returnedMap.getOrDefault(origLine.getId(), BigDecimal.ZERO);
+            BigDecimal remaining = origLine.getQuantity().subtract(alreadyReturned);
+            if (newTotal.compareTo(remaining) > 0) {
+                throw new BusinessException("DEBIT_QTY_EXCEEDS_PURCHASED",
+                        "Return quantity (" + newTotal.stripTrailingZeros().toPlainString() + ") for '" + origLine.getDescription()
+                                + "' exceeds remaining returnable quantity (" + remaining.stripTrailingZeros().toPlainString()
+                                + " of " + origLine.getQuantity().stripTrailingZeros().toPlainString() + " purchased).");
+            }
+        }
+    }
+
+    private void validateReturnQuantitiesForPosting(Long companyId, Bill debitNote) {
+        Bill original = billRepository.findByCompanyIdAndId(companyId, debitNote.getOriginalBillId())
+                .orElseThrow(() -> new BusinessException("ORIGINAL_BILL_NOT_FOUND",
+                        "Original bill not found with id: " + debitNote.getOriginalBillId()));
+
+        java.util.Map<Long, BillLine> originalLinesById = new java.util.HashMap<>();
+        for (BillLine ol : original.getLines()) {
+            originalLinesById.put(ol.getId(), ol);
+        }
+        java.util.Map<Long, BigDecimal> returnedMap = getReturnedQuantityMap(companyId, original.getId(), debitNote.getId());
+        java.util.Map<Long, BigDecimal> currentByOriginalLine = new java.util.HashMap<>();
+
+        for (BillLine line : debitNote.getLines()) {
+            if (line.getOriginalBillLineId() == null) {
+                continue;
+            }
+            BillLine origLine = originalLinesById.get(line.getOriginalBillLineId());
+            if (origLine == null) {
+                throw new BusinessException("ORIGINAL_LINE_NOT_FOUND",
+                        "Original bill line " + line.getOriginalBillLineId() + " not found on bill " + original.getBillNo());
+            }
+            BigDecimal newTotal = currentByOriginalLine
+                    .getOrDefault(origLine.getId(), BigDecimal.ZERO)
+                    .add(line.getQuantity());
+            currentByOriginalLine.put(origLine.getId(), newTotal);
+
+            BigDecimal remaining = origLine.getQuantity().subtract(returnedMap.getOrDefault(origLine.getId(), BigDecimal.ZERO));
+            if (newTotal.compareTo(remaining) > 0) {
+                throw new BusinessException("DEBIT_QTY_EXCEEDS_PURCHASED",
+                        "Return quantity (" + newTotal.stripTrailingZeros().toPlainString() + ") for '" + origLine.getDescription()
+                                + "' exceeds remaining returnable quantity (" + remaining.stripTrailingZeros().toPlainString() + ").");
+            }
+        }
     }
 
     private void populateAndCalculateLines(Bill bill, List<BillLineRequest> lineRequests, Long companyId) {
@@ -521,6 +1075,7 @@ public class BillServiceImpl implements BillService {
             line.setAccountId(lr.accountId());
             line.setWarehouseId(lr.warehouseId());
             line.setCostCenterId(lr.costCenterId());
+            line.setOriginalBillLineId(lr.originalBillLineId());
 
             bill.addLine(line);
         }
@@ -588,7 +1143,11 @@ public class BillServiceImpl implements BillService {
                 base.status(),
                 base.journalEntryId(),
                 base.notes(),
-                base.lines()
+                base.lines(),
+                base.originalBillId(),
+                base.originalBillNo(),
+                base.returnReason(),
+                base.returnInventory()
         );
     }
 }

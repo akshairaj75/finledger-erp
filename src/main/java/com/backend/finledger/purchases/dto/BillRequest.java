@@ -32,6 +32,23 @@ public record BillRequest(
 
         @NotEmpty(message = "At least one bill line is required")
         @Valid
-        List<BillLineRequest> lines
-) {}
+        List<BillLineRequest> lines,
+
+        Long originalBillId,
+        String returnReason,
+        Boolean returnInventory
+) {
+    public BillRequest(
+            BillDocType docType,
+            String vendorInvoiceNo,
+            Long vendorId,
+            LocalDate billDate,
+            LocalDate dueDate,
+            String currencyCode,
+            BigDecimal exchangeRate,
+            String notes,
+            List<BillLineRequest> lines) {
+        this(docType, vendorInvoiceNo, vendorId, billDate, dueDate, currencyCode, exchangeRate, notes, lines, null, null, null);
+    }
+}
 

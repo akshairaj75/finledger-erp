@@ -32,6 +32,7 @@ import com.backend.finledger.ledger.dto.SourceDocumentPostingRequest;
 import com.backend.finledger.banking.entity.BankAccount;
 import com.backend.finledger.banking.repository.BankAccountRepository;
 import com.backend.finledger.sales.dto.*;
+import com.backend.finledger.sales.entity.CreditNoteApplication;
 import com.backend.finledger.sales.entity.CreditNoteRefund;
 import com.backend.finledger.sales.entity.Customer;
 import com.backend.finledger.sales.entity.Invoice;
@@ -40,6 +41,7 @@ import com.backend.finledger.sales.entity.InvoiceLine;
 import com.backend.finledger.sales.entity.InvoiceStatus;
 import com.backend.finledger.sales.entity.ZatcaInvoiceType;
 import com.backend.finledger.sales.mapper.SalesMapper;
+import com.backend.finledger.sales.repository.CreditNoteApplicationRepository;
 import com.backend.finledger.sales.repository.CreditNoteRefundRepository;
 import com.backend.finledger.sales.repository.CustomerRepository;
 import com.backend.finledger.sales.repository.InvoiceRepository;
@@ -107,12 +109,19 @@ public class InvoiceServiceImpl implements InvoiceService {
     @Autowired(required = false)
     private CreditNoteRefundRepository creditNoteRefundRepository;
 
+    @Autowired(required = false)
+    private CreditNoteApplicationRepository creditNoteApplicationRepository;
+
     public void setBankAccountRepository(BankAccountRepository bankAccountRepository) {
         this.bankAccountRepository = bankAccountRepository;
     }
 
     public void setCreditNoteRefundRepository(CreditNoteRefundRepository creditNoteRefundRepository) {
         this.creditNoteRefundRepository = creditNoteRefundRepository;
+    }
+
+    public void setCreditNoteApplicationRepository(CreditNoteApplicationRepository creditNoteApplicationRepository) {
+        this.creditNoteApplicationRepository = creditNoteApplicationRepository;
     }
 
     public InvoiceServiceImpl(InvoiceRepository invoiceRepository,
@@ -1050,6 +1059,172 @@ public class InvoiceServiceImpl implements InvoiceService {
             ));
         }
         return dtos;
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasAuthority('INVOICE_SEND')")
+    public InvoiceDto applyCreditNote(Long creditNoteId, ApplyCreditNoteRequest request) {
+        Long companyId = CurrentUser.getCompanyId();
+
+        if (creditNoteApplicationRepository == null) {
+            throw new BusinessException("APPLICATION_NOT_CONFIGURED", "Credit note application repository is not available.");
+        }
+
+        Invoice creditNote = invoiceRepository.findByCompanyIdAndId(companyId, creditNoteId)
+                .orElseThrow(() -> new BusinessException("INVOICE_NOT_FOUND", "Credit note not found with id: " + creditNoteId));
+
+        if (creditNote.getDocType() != InvoiceDocType.CREDIT_NOTE) {
+            throw new BusinessException("NOT_A_CREDIT_NOTE",
+                    "Only CREDIT_NOTE documents can be applied. Document type: " + creditNote.getDocType());
+        }
+        if (creditNote.getStatus() != InvoiceStatus.SENT && creditNote.getStatus() != InvoiceStatus.PARTIAL) {
+            throw new BusinessException("INVALID_STATUS",
+                    "Credit note must be open (SENT or PARTIAL) to apply. Current status: " + creditNote.getStatus());
+        }
+
+        Invoice targetInvoice = invoiceRepository.findByCompanyIdAndId(companyId, request.invoiceId())
+                .orElseThrow(() -> new BusinessException("INVOICE_NOT_FOUND", "Target invoice not found with id: " + request.invoiceId()));
+
+        if (targetInvoice.getDocType() != InvoiceDocType.INVOICE) {
+            throw new BusinessException("INVALID_TARGET_DOCUMENT",
+                    "Credit note can only be applied to an INVOICE, not " + targetInvoice.getDocType());
+        }
+        if (targetInvoice.getStatus() != InvoiceStatus.SENT
+                && targetInvoice.getStatus() != InvoiceStatus.PARTIAL
+                && targetInvoice.getStatus() != InvoiceStatus.OVERDUE) {
+            throw new BusinessException("INVALID_INVOICE_STATUS",
+                    "Target invoice #" + targetInvoice.getInvoiceNo() + " is not open (status: " + targetInvoice.getStatus() + ").");
+        }
+        if (!creditNote.getCustomerId().equals(targetInvoice.getCustomerId())) {
+            throw new BusinessException("CUSTOMER_MISMATCH",
+                    "Credit note and target invoice must belong to the same customer.");
+        }
+        if (creditNote.getCurrencyCode() != null && targetInvoice.getCurrencyCode() != null
+                && !creditNote.getCurrencyCode().equalsIgnoreCase(targetInvoice.getCurrencyCode())) {
+            throw new BusinessException("CURRENCY_MISMATCH",
+                    "Credit note currency (" + creditNote.getCurrencyCode() + ") does not match invoice currency (" + targetInvoice.getCurrencyCode() + ").");
+        }
+
+        BigDecimal amount = request.amount().setScale(2, RoundingMode.HALF_UP);
+        BigDecimal cnBalance = creditNote.getBalanceDue() != null ? creditNote.getBalanceDue() : BigDecimal.ZERO;
+        BigDecimal invBalance = targetInvoice.getBalanceDue() != null ? targetInvoice.getBalanceDue() : BigDecimal.ZERO;
+
+        if (amount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException("INVALID_AMOUNT", "Application amount must be greater than zero.");
+        }
+        if (amount.compareTo(cnBalance) > 0) {
+            throw new BusinessException("APPLICATION_EXCEEDS_CREDIT_BALANCE",
+                    "Amount (" + amount + ") exceeds remaining credit note balance (" + cnBalance + ").");
+        }
+        if (amount.compareTo(invBalance) > 0) {
+            throw new BusinessException("APPLICATION_EXCEEDS_INVOICE_BALANCE",
+                    "Amount (" + amount + ") exceeds invoice #" + targetInvoice.getInvoiceNo() + " balance due (" + invBalance + ").");
+        }
+
+        // Update Credit Note balances
+        BigDecimal cnPaid = (creditNote.getAmountPaid() != null ? creditNote.getAmountPaid() : BigDecimal.ZERO)
+                .add(amount).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal cnNewBal = creditNote.getTotal().subtract(cnPaid).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+        creditNote.setAmountPaid(cnPaid);
+        creditNote.setBalanceDue(cnNewBal);
+        creditNote.setStatus(cnNewBal.compareTo(BigDecimal.ZERO) == 0 ? InvoiceStatus.PAID : InvoiceStatus.PARTIAL);
+
+        // Update Target Invoice balances
+        BigDecimal invPaid = (targetInvoice.getAmountPaid() != null ? targetInvoice.getAmountPaid() : BigDecimal.ZERO)
+                .add(amount).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal invNewBal = targetInvoice.getTotal().subtract(invPaid).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+        targetInvoice.setAmountPaid(invPaid);
+        targetInvoice.setBalanceDue(invNewBal);
+        targetInvoice.setStatus(invNewBal.compareTo(BigDecimal.ZERO) == 0 ? InvoiceStatus.PAID : InvoiceStatus.PARTIAL);
+
+        invoiceRepository.save(targetInvoice);
+        Invoice savedCn = invoiceRepository.save(creditNote);
+
+        CreditNoteApplication app = new CreditNoteApplication();
+        app.setCompanyId(companyId);
+        app.setCreditNoteId(creditNote.getId());
+        app.setInvoiceId(targetInvoice.getId());
+        app.setAppliedDate(request.appliedDate());
+        app.setAmount(amount);
+        app.setNotes(request.notes() != null ? request.notes().trim() : null);
+        creditNoteApplicationRepository.save(app);
+
+        Customer customer = customerRepository.findByCompanyIdAndId(companyId, creditNote.getCustomerId()).orElse(null);
+        return mapToDtoWithCustomer(savedCn, customer);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize("hasAuthority('INVOICE_VIEW')")
+    public List<CreditNoteApplicationDto> getCreditNoteApplications(Long documentId) {
+        Long companyId = CurrentUser.getCompanyId();
+        if (creditNoteApplicationRepository == null) {
+            return List.of();
+        }
+        invoiceRepository.findByCompanyIdAndId(companyId, documentId)
+                .orElseThrow(() -> new BusinessException("INVOICE_NOT_FOUND", "Document not found with id: " + documentId));
+
+        List<CreditNoteApplication> apps = creditNoteApplicationRepository.findByCompanyIdAndDocumentId(companyId, documentId);
+        List<CreditNoteApplicationDto> dtos = new ArrayList<>();
+        for (CreditNoteApplication a : apps) {
+            String cnNo = invoiceRepository.findByCompanyIdAndId(companyId, a.getCreditNoteId())
+                    .map(Invoice::getInvoiceNo).orElse("#" + a.getCreditNoteId());
+            String invNo = invoiceRepository.findByCompanyIdAndId(companyId, a.getInvoiceId())
+                    .map(Invoice::getInvoiceNo).orElse("#" + a.getInvoiceId());
+            dtos.add(new CreditNoteApplicationDto(
+                    a.getId(), a.getCreditNoteId(), cnNo, a.getInvoiceId(), invNo,
+                    a.getAppliedDate(), a.getAmount(), a.getNotes()
+            ));
+        }
+        return dtos;
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasAuthority('INVOICE_SEND')")
+    public InvoiceDto unapplyCreditNote(Long creditNoteId, Long applicationId) {
+        Long companyId = CurrentUser.getCompanyId();
+        if (creditNoteApplicationRepository == null) {
+            throw new BusinessException("APPLICATION_NOT_CONFIGURED", "Credit note application repository is not available.");
+        }
+
+        CreditNoteApplication app = creditNoteApplicationRepository.findByCompanyIdAndId(companyId, applicationId)
+                .orElseThrow(() -> new BusinessException("APPLICATION_NOT_FOUND", "Application not found with id: " + applicationId));
+
+        if (!app.getCreditNoteId().equals(creditNoteId) && !app.getInvoiceId().equals(creditNoteId)) {
+            throw new BusinessException("APPLICATION_MISMATCH", "Application does not belong to document id: " + creditNoteId);
+        }
+
+        Invoice cn = invoiceRepository.findByCompanyIdAndId(companyId, app.getCreditNoteId())
+                .orElseThrow(() -> new BusinessException("INVOICE_NOT_FOUND", "Credit note not found"));
+        Invoice inv = invoiceRepository.findByCompanyIdAndId(companyId, app.getInvoiceId())
+                .orElseThrow(() -> new BusinessException("INVOICE_NOT_FOUND", "Invoice not found"));
+
+        BigDecimal amt = app.getAmount();
+        BigDecimal cnPaid = (cn.getAmountPaid() != null ? cn.getAmountPaid() : BigDecimal.ZERO)
+                .subtract(amt).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal cnBal = cn.getTotal().subtract(cnPaid).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+        cn.setAmountPaid(cnPaid);
+        cn.setBalanceDue(cnBal);
+        cn.setStatus(cnPaid.compareTo(BigDecimal.ZERO) > 0 ? InvoiceStatus.PARTIAL : InvoiceStatus.SENT);
+
+        BigDecimal invPaid = (inv.getAmountPaid() != null ? inv.getAmountPaid() : BigDecimal.ZERO)
+                .subtract(amt).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal invBal = inv.getTotal().subtract(invPaid).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+        inv.setAmountPaid(invPaid);
+        inv.setBalanceDue(invBal);
+        inv.setStatus(invPaid.compareTo(BigDecimal.ZERO) > 0
+                ? InvoiceStatus.PARTIAL
+                : (inv.getDueDate() != null && inv.getDueDate().isBefore(LocalDate.now()) ? InvoiceStatus.OVERDUE : InvoiceStatus.SENT));
+
+        invoiceRepository.save(inv);
+        Invoice savedCn = invoiceRepository.save(cn);
+        creditNoteApplicationRepository.delete(app);
+
+        Invoice returnDoc = savedCn.getId().equals(creditNoteId) ? savedCn : inv;
+        Customer customer = customerRepository.findByCompanyIdAndId(companyId, returnDoc.getCustomerId()).orElse(null);
+        return mapToDtoWithCustomer(returnDoc, customer);
     }
 
     private Map<Long, BigDecimal> getCreditedQuantityMap(Long companyId, Long originalInvoiceId, Long excludeInvoiceId) {

@@ -1,8 +1,13 @@
 package com.backend.finledger.purchases.service;
 
 import com.backend.finledger.common.PageResponse;
+import com.backend.finledger.purchases.dto.ApplyDebitNoteRequest;
 import com.backend.finledger.purchases.dto.BillDto;
 import com.backend.finledger.purchases.dto.BillRequest;
+import com.backend.finledger.purchases.dto.DebitNoteApplicationDto;
+import com.backend.finledger.purchases.dto.DebitNoteRefundDto;
+import com.backend.finledger.purchases.dto.RefundDebitNoteRequest;
+import com.backend.finledger.purchases.dto.ReturnableBillLineDto;
 import com.backend.finledger.purchases.entity.BillStatus;
 import org.springframework.data.domain.Pageable;
 
@@ -29,5 +34,17 @@ public interface BillService {
     BillDto approveBill(Long id);
 
     BillDto voidBill(Long id, String reason);
+
+    java.util.List<ReturnableBillLineDto> getReturnableLines(Long originalBillId);
+
+    BillDto refundDebitNote(Long debitNoteId, RefundDebitNoteRequest request);
+
+    java.util.List<DebitNoteRefundDto> getDebitNoteRefunds(Long debitNoteId);
+
+    BillDto applyDebitNote(Long debitNoteId, ApplyDebitNoteRequest request);
+
+    java.util.List<DebitNoteApplicationDto> getDebitNoteApplications(Long documentId);
+
+    BillDto unapplyDebitNote(Long debitNoteId, Long applicationId);
 }
 

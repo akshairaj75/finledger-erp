@@ -27,6 +27,20 @@ public record BillLineRequest(
         BigDecimal unitPrice,
 
         Long taxRateId,
-        Long costCenterId
-) {}
+        Long costCenterId,
+        Long originalBillLineId
+) {
+    public BillLineRequest(
+            Short lineNo,
+            Long itemId,
+            Long accountId,
+            Long warehouseId,
+            String description,
+            BigDecimal quantity,
+            BigDecimal unitPrice,
+            Long taxRateId,
+            Long costCenterId) {
+        this(lineNo, itemId, accountId, warehouseId, description, quantity, unitPrice, taxRateId, costCenterId, null);
+    }
+}
 
