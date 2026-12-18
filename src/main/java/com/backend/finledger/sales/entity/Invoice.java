@@ -73,6 +73,9 @@ public class Invoice extends BaseEntity {
     @Column(name = "quotation_id")
     private Long quotationId;
 
+    @Column(name = "delivery_note_id")
+    private Long deliveryNoteId;
+
     @Column(name = "salesperson_user_id")
     private Long salespersonUserId;
 
@@ -288,6 +291,14 @@ public class Invoice extends BaseEntity {
 
     public void setQuotationId(Long quotationId) {
         this.quotationId = quotationId;
+    }
+
+    public Long getDeliveryNoteId() {
+        return deliveryNoteId;
+    }
+
+    public void setDeliveryNoteId(Long deliveryNoteId) {
+        this.deliveryNoteId = deliveryNoteId;
     }
 
     public Long getSalespersonUserId() {

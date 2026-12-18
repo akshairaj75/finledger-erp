@@ -33,6 +33,10 @@ import com.backend.finledger.ledger.entity.Account;
 import com.backend.finledger.ledger.repository.AccountRepository;
 import com.backend.finledger.sales.dto.InvoiceDto;
 import com.backend.finledger.sales.dto.InvoiceLineRequest;
+import com.backend.finledger.sales.entity.DeliveryNote;
+import com.backend.finledger.sales.entity.DeliveryNoteStatus;
+import com.backend.finledger.sales.repository.DeliveryNoteRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.backend.finledger.sales.dto.InvoiceRequest;
 import com.backend.finledger.sales.entity.Customer;
 import com.backend.finledger.sales.entity.Invoice;
@@ -90,6 +94,13 @@ public class QuotationServiceImpl implements QuotationService {
     private final InvoiceRepository invoiceRepository;
     private final MailService mailService;
     private final FileStorageService fileStorageService;
+
+    @Autowired(required = false)
+    private DeliveryNoteRepository deliveryNoteRepository;
+
+    public void setDeliveryNoteRepository(DeliveryNoteRepository deliveryNoteRepository) {
+        this.deliveryNoteRepository = deliveryNoteRepository;
+    }
 
     public QuotationServiceImpl(QuotationRepository quotationRepository,
                                 QuotationLineRepository quotationLineRepository,
@@ -381,6 +392,18 @@ public class QuotationServiceImpl implements QuotationService {
 
         if (quotation.getCustomerId() == null) {
             throw new BusinessException("CUSTOMER_REQUIRED_FOR_INVOICE", "Quotation must be linked to a customer before converting to an invoice");
+        }
+
+        if (deliveryNoteRepository != null) {
+            DeliveryNote activeDn = deliveryNoteRepository.findByCompanyIdAndQuotationId(companyId, id).stream()
+                    .filter(d -> d.getStatus() != DeliveryNoteStatus.VOID)
+                    .findFirst()
+                    .orElse(null);
+            if (activeDn != null) {
+                throw new BusinessException("DELIVERY_NOTE_EXISTS",
+                        "Delivery Note " + activeDn.getDeliveryNo() + " (" + activeDn.getStatus()
+                        + ") already exists for this quotation. Please convert to invoice from the Delivery Note, or void it first.");
+            }
         }
 
         Warehouse warehouse = warehouseRepository.findFirstByCompanyIdAndIsDefaultTrue(companyId)

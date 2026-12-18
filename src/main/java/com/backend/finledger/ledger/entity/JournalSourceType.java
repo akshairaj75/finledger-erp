@@ -12,6 +12,7 @@ public enum JournalSourceType {
     STOCK_ADJUSTMENT,
     STOCK_TRANSFER,
     OPENING,
-    CLOSING
+    CLOSING,
+    DELIVERY_NOTE
 }
 

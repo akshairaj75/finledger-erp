@@ -35,8 +35,28 @@ public record InvoiceRequest(
         ZatcaInvoiceType zatcaInvoiceType,
         Long originalInvoiceId,
         String returnReason,
-        Boolean restockInventory
+        Boolean restockInventory,
+        Long deliveryNoteId
 ) {
+    public InvoiceRequest(
+            InvoiceDocType docType,
+            Long customerId,
+            LocalDate invoiceDate,
+            LocalDate dueDate,
+            String currencyCode,
+            BigDecimal exchangeRate,
+            String notes,
+            Long quotationId,
+            Long salespersonUserId,
+            List<InvoiceLineRequest> lines,
+            Boolean send,
+            ZatcaInvoiceType zatcaInvoiceType,
+            Long originalInvoiceId,
+            String returnReason,
+            Boolean restockInventory) {
+        this(docType, customerId, invoiceDate, dueDate, currencyCode, exchangeRate, notes, quotationId,
+                salespersonUserId, lines, send, zatcaInvoiceType, originalInvoiceId, returnReason, restockInventory, null);
+    }
     public InvoiceRequest(
             InvoiceDocType docType,
             Long customerId,

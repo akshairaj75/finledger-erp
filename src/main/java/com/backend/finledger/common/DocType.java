@@ -16,6 +16,7 @@ public enum DocType {
     OPPORTUNITY,
     EXPENSE,
     ADJUSTMENT,
-    TRANSFER
+    TRANSFER,
+    DELIVERY_NOTE
 }
 

@@ -224,6 +224,7 @@ public class InvoiceServiceImpl implements InvoiceService {
         invoice.setStatus(InvoiceStatus.DRAFT);
         invoice.setNotes(request.notes());
         invoice.setQuotationId(request.quotationId());
+        invoice.setDeliveryNoteId(request.deliveryNoteId());
         invoice.setSalespersonUserId(request.salespersonUserId());
 
         Map<Long, BigDecimal> originalUnitCosts = Map.of();
@@ -283,6 +284,7 @@ public class InvoiceServiceImpl implements InvoiceService {
         }
         invoice.setNotes(request.notes());
         invoice.setQuotationId(request.quotationId());
+        invoice.setDeliveryNoteId(request.deliveryNoteId());
         invoice.setSalespersonUserId(request.salespersonUserId());
         if (request.returnReason() != null) {
             invoice.setReturnReason(request.returnReason());
@@ -419,8 +421,8 @@ public class InvoiceServiceImpl implements InvoiceService {
                     ));
                 }
 
-                // Inventory stock issue and COGS posting
-                if (line.getItemId() != null) {
+                // Inventory stock issue and COGS posting (skipped when already dispatched via Delivery Note)
+                if (line.getItemId() != null && invoice.getDeliveryNoteId() == null) {
                     itemRepository.findByCompanyIdAndId(companyId, line.getItemId()).ifPresent(item -> {
                         if (item.getItemType() == ItemType.INVENTORY) {
                             Long whId = resolveWarehouseId(companyId, line.getWarehouseId());
@@ -672,7 +674,7 @@ public class InvoiceServiceImpl implements InvoiceService {
         }
 
         if (invoice.getStatus() == InvoiceStatus.DRAFT) {
-            if (invoice.getQuotationId() != null) {
+            if (invoice.getQuotationId() != null && invoice.getDeliveryNoteId() == null) {
                 if (stockBalanceRepository != null) {
                     for (InvoiceLine line : invoice.getLines()) {
                         if (line.getItemId() != null) {
@@ -719,7 +721,7 @@ public class InvoiceServiceImpl implements InvoiceService {
         }
 
         // Reverse stock movements if inventory items were sold or restocked
-        if (invoice.getDocType() == InvoiceDocType.INVOICE) {
+        if (invoice.getDocType() == InvoiceDocType.INVOICE && invoice.getDeliveryNoteId() == null) {
             for (InvoiceLine line : invoice.getLines()) {
                 if (line.getItemId() != null) {
                     itemRepository.findByCompanyIdAndId(companyId, line.getItemId()).ifPresent(item -> {

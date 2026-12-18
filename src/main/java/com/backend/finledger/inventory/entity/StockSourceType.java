@@ -5,6 +5,7 @@ public enum StockSourceType {
     BILL,
     ADJUSTMENT,
     TRANSFER,
-    OPENING
+    OPENING,
+    DELIVERY_NOTE
 }
 

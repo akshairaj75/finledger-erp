@@ -1,3 +1,4 @@
+
 package com.backend.finledger.company.service;
 
 import com.backend.finledger.banking.entity.AccountKind;
@@ -347,6 +348,7 @@ public class CompanyOnboardingService {
         prefixes.put(DocType.EXPENSE, "EXP-{YYYY}-");
         prefixes.put(DocType.ADJUSTMENT, "ADJ-");
         prefixes.put(DocType.TRANSFER, "TRF-");
+        prefixes.put(DocType.DELIVERY_NOTE, "DLV-");
 
         for (Map.Entry<DocType, String> entry : prefixes.entrySet()) {
             if (numberSeriesRepository.findByCompanyIdAndDocType(company.getId(), entry.getKey()).isEmpty()) {

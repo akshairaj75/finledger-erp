@@ -101,6 +101,7 @@ public class NumberSeriesService {
             case EXPENSE -> "EXP-{YYYY}-";
             case ADJUSTMENT -> "ADJ-{YYYY}-";
             case TRANSFER -> "TRF-{YYYY}-";
+            case DELIVERY_NOTE -> "DLV-{YYYY}-";
         };
     }
 }
