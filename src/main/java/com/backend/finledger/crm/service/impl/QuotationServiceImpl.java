@@ -289,6 +289,10 @@ public class QuotationServiceImpl implements QuotationService {
             Warehouse warehouse = warehouseRepository.findFirstByCompanyIdAndIsDefaultTrue(companyId)
                     .orElseGet(() -> warehouseRepository.findByCompanyId(companyId).stream().findFirst().orElse(null));
 
+            boolean allowNegativeStock = companyRepository.findById(companyId)
+                    .map(c -> Boolean.TRUE.equals(c.getAllowNegativeStock()))
+                    .orElse(false);
+
             if (warehouse != null) {
                 for (QuotationLine line : quotation.getLines()) {
                     if (line.getItemId() != null) {
@@ -296,7 +300,14 @@ public class QuotationServiceImpl implements QuotationService {
                         if (item != null && item.getItemType() == ItemType.INVENTORY) {
                             StockBalance balance = stockBalanceRepository.findByItemIdAndWarehouseIdWithLock(item.getId(), warehouse.getId())
                                     .orElseGet(() -> new StockBalance(item.getId(), warehouse.getId()));
+                            BigDecimal onHand = balance.getQtyOnHand() != null ? balance.getQtyOnHand() : BigDecimal.ZERO;
                             BigDecimal currentReserved = balance.getQtyReserved() != null ? balance.getQtyReserved() : BigDecimal.ZERO;
+                            BigDecimal available = onHand.subtract(currentReserved);
+                            if (!allowNegativeStock && available.compareTo(line.getQuantity()) < 0) {
+                                throw new BusinessException("INSUFFICIENT_STOCK",
+                                        "Insufficient unreserved stock for item " + item.getSku()
+                                        + ". Available: " + available + ", requested: " + line.getQuantity());
+                            }
                             balance.setQtyReserved(currentReserved.add(line.getQuantity()));
                             stockBalanceRepository.save(balance);
                         }
@@ -307,6 +318,46 @@ public class QuotationServiceImpl implements QuotationService {
             quotation = quotationRepository.save(quotation);
         }
 
+        return mapToDto(quotation);
+    }
+
+    @Override
+    @PreAuthorize("hasAuthority('QUOTATION_SEND') or hasAuthority('QUOTATION_CREATE')")
+    public QuotationDto rejectQuotation(Long id) {
+        Long companyId = CurrentUser.getCompanyId();
+        Quotation quotation = quotationRepository.findByCompanyIdAndId(companyId, id)
+                .orElseThrow(() -> new BusinessException("QUOTATION_NOT_FOUND", "Quotation not found with id: " + id));
+
+        if (quotation.getStatus() == QuotationStatus.INVOICED) {
+            throw new BusinessException("QUOTATION_ALREADY_INVOICED", "Cannot reject a quotation that has already been invoiced");
+        }
+
+        if (quotation.getStatus() == QuotationStatus.ACCEPTED) {
+            Warehouse warehouse = warehouseRepository.findFirstByCompanyIdAndIsDefaultTrue(companyId)
+                    .orElseGet(() -> warehouseRepository.findByCompanyId(companyId).stream().findFirst().orElse(null));
+            if (warehouse != null) {
+                for (QuotationLine line : quotation.getLines()) {
+                    if (line.getItemId() != null) {
+                        Item item = itemRepository.findByCompanyIdAndId(companyId, line.getItemId()).orElse(null);
+                        if (item != null && item.getItemType() == ItemType.INVENTORY) {
+                            stockBalanceRepository.findByItemIdAndWarehouseIdWithLock(item.getId(), warehouse.getId())
+                                    .ifPresent(balance -> {
+                                        BigDecimal currentReserved = balance.getQtyReserved() != null
+                                                ? balance.getQtyReserved() : BigDecimal.ZERO;
+                                        BigDecimal qtyToRelease = line.getQuantity() != null
+                                                ? line.getQuantity() : BigDecimal.ZERO;
+                                        BigDecimal updated = currentReserved.subtract(qtyToRelease);
+                                        balance.setQtyReserved(updated.compareTo(BigDecimal.ZERO) > 0 ? updated : BigDecimal.ZERO);
+                                        stockBalanceRepository.save(balance);
+                                    });
+                        }
+                    }
+                }
+            }
+        }
+
+        quotation.setStatus(QuotationStatus.REJECTED);
+        quotation = quotationRepository.save(quotation);
         return mapToDto(quotation);
     }
 
@@ -369,37 +420,16 @@ public class QuotationServiceImpl implements QuotationService {
                 InvoiceDocType.INVOICE,
                 quotation.getCustomerId(),
                 LocalDate.now(),
-                LocalDate.now().plusDays(30),
+                null,
                 quotation.getCurrencyCode(),
-                BigDecimal.ONE,
+                null,
                 "Converted from Quotation " + quotation.getQuotationNo(),
                 quotation.getId(),
                 null,
                 invoiceLines
         );
 
-        boolean wasAccepted = quotation.getStatus() == QuotationStatus.ACCEPTED;
         InvoiceDto invoiceDto = invoiceService.createInvoice(invoiceRequest);
-
-        if (wasAccepted && warehouse != null) {
-            for (QuotationLine ql : quotation.getLines()) {
-                if (ql.getItemId() != null) {
-                    Item item = itemRepository.findByCompanyIdAndId(companyId, ql.getItemId()).orElse(null);
-                    if (item != null && item.getItemType() == ItemType.INVENTORY) {
-                        stockBalanceRepository.findByItemIdAndWarehouseIdWithLock(item.getId(), warehouse.getId())
-                                .ifPresent(balance -> {
-                                    BigDecimal currentReserved = balance.getQtyReserved() != null
-                                            ? balance.getQtyReserved() : BigDecimal.ZERO;
-                                    BigDecimal qtyToRelease = ql.getQuantity() != null
-                                            ? ql.getQuantity() : BigDecimal.ZERO;
-                                    BigDecimal updated = currentReserved.subtract(qtyToRelease);
-                                    balance.setQtyReserved(updated.compareTo(BigDecimal.ZERO) > 0 ? updated : BigDecimal.ZERO);
-                                    stockBalanceRepository.save(balance);
-                                });
-                    }
-                }
-            }
-        }
 
         quotation.setStatus(QuotationStatus.INVOICED);
         quotation.setInvoiceId(invoiceDto.id());

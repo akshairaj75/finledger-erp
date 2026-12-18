@@ -73,6 +73,12 @@ public class QuotationController {
         return ResponseEntity.ok(quotationService.acceptQuotation(id));
     }
 
+    @PostMapping("/{id}/reject")
+    @PreAuthorize("hasAuthority('QUOTATION_SEND') or hasAuthority('QUOTATION_CREATE')")
+    public ResponseEntity<QuotationDto> rejectQuotation(@PathVariable Long id) {
+        return ResponseEntity.ok(quotationService.rejectQuotation(id));
+    }
+
     @PostMapping("/{id}/convert-to-invoice")
     @PreAuthorize("hasAuthority('QUOTATION_CONVERT')")
     public ResponseEntity<ConvertToInvoiceResponse> convertToInvoice(@PathVariable Long id) {

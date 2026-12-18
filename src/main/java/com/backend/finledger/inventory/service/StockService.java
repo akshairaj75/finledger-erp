@@ -48,6 +48,18 @@ public interface StockService {
             Long sourceLineId,
             Long journalEntryId);
 
+    StockMovement issueStock(
+            Long companyId,
+            Long itemId,
+            Long warehouseId,
+            BigDecimal quantity,
+            MovementType movementType,
+            StockSourceType sourceType,
+            Long sourceId,
+            Long sourceLineId,
+            Long journalEntryId,
+            BigDecimal reservedToConsume);
+
     StockBalanceDto getStockBalance(Long itemId, Long warehouseId);
 
     List<StockBalanceDto> getStockBalancesByItem(Long itemId);

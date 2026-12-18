@@ -133,6 +133,23 @@ public class StockServiceImpl implements StockService {
             Long sourceId,
             Long sourceLineId,
             Long journalEntryId) {
+        return issueStock(
+                companyId, itemId, warehouseId, quantity, movementType,
+                sourceType, sourceId, sourceLineId, journalEntryId, BigDecimal.ZERO);
+    }
+
+    @Override
+    public StockMovement issueStock(
+            Long companyId,
+            Long itemId,
+            Long warehouseId,
+            BigDecimal quantity,
+            MovementType movementType,
+            StockSourceType sourceType,
+            Long sourceId,
+            Long sourceLineId,
+            Long journalEntryId,
+            BigDecimal reservedToConsume) {
 
         if (quantity == null || quantity.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException("INVALID_QUANTITY", "Issued quantity must be greater than zero");
@@ -161,10 +178,16 @@ public class StockServiceImpl implements StockService {
                 });
 
         BigDecimal currentQty = balance.getQtyOnHand();
-        if (!allowNegativeStock && currentQty.compareTo(quantity) < 0) {
+        BigDecimal currentReserved = balance.getQtyReserved() != null ? balance.getQtyReserved() : BigDecimal.ZERO;
+        BigDecimal consumeReserved = (reservedToConsume != null && reservedToConsume.compareTo(BigDecimal.ZERO) > 0)
+                ? reservedToConsume.min(currentReserved)
+                : BigDecimal.ZERO;
+        BigDecimal effectiveAvailable = currentQty.subtract(currentReserved).add(consumeReserved);
+
+        if (!allowNegativeStock && effectiveAvailable.compareTo(quantity) < 0) {
             throw new BusinessException("INSUFFICIENT_STOCK",
-                    "Insufficient stock for item " + ownedItem.getSku() + " in warehouse " + ownedWarehouse.getCode() +
-                    ". Available on hand: " + currentQty + ", requested: " + quantity);
+                    "Insufficient available stock for item " + ownedItem.getSku() + " in warehouse " + ownedWarehouse.getCode() +
+                    ". Available (unreserved): " + effectiveAvailable + ", requested: " + quantity);
         }
 
         Item item = ownedItem;
@@ -178,6 +201,10 @@ public class StockServiceImpl implements StockService {
 
         BigDecimal newQty = currentQty.subtract(quantity);
         balance.setQtyOnHand(newQty);
+        if (consumeReserved.compareTo(BigDecimal.ZERO) > 0) {
+            BigDecimal newReserved = currentReserved.subtract(consumeReserved);
+            balance.setQtyReserved(newReserved.compareTo(BigDecimal.ZERO) > 0 ? newReserved : BigDecimal.ZERO);
+        }
         if (item != null && item.getCostingMethod() == CostingMethod.FIFO) {
             BigDecimal totalCostVal = quantity.multiply(unitCost).setScale(2, RoundingMode.HALF_UP);
             BigDecimal newValue = balance.getStockValue().subtract(totalCostVal);

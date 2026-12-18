@@ -17,6 +17,7 @@ public interface QuotationService {
     QuotationDto updateQuotation(Long id, QuotationRequest request);
     QuotationDto sendQuotation(Long id);
     QuotationDto acceptQuotation(Long id);
+    QuotationDto rejectQuotation(Long id);
     ConvertToInvoiceResponse convertToInvoice(Long id);
     byte[] generateQuotationPdf(Long id);
 }

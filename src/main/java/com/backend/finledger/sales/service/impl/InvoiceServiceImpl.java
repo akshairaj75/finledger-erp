@@ -20,11 +20,15 @@ import com.backend.finledger.ledger.service.PostingService;
 import com.backend.finledger.inventory.entity.Item;
 import com.backend.finledger.inventory.entity.ItemType;
 import com.backend.finledger.inventory.entity.MovementType;
+import com.backend.finledger.inventory.entity.StockBalance;
 import com.backend.finledger.inventory.entity.StockMovement;
 import com.backend.finledger.inventory.entity.StockSourceType;
 import com.backend.finledger.inventory.entity.Warehouse;
 import com.backend.finledger.inventory.repository.ItemRepository;
+import com.backend.finledger.inventory.repository.StockBalanceRepository;
 import com.backend.finledger.inventory.repository.WarehouseRepository;
+import com.backend.finledger.crm.entity.QuotationStatus;
+import com.backend.finledger.crm.repository.QuotationRepository;
 import com.backend.finledger.inventory.service.StockService;
 import com.backend.finledger.ledger.dto.JournalEntryDto;
 import com.backend.finledger.ledger.dto.JournalLineRequest;
@@ -111,6 +115,12 @@ public class InvoiceServiceImpl implements InvoiceService {
 
     @Autowired(required = false)
     private CreditNoteApplicationRepository creditNoteApplicationRepository;
+
+    @Autowired(required = false)
+    private QuotationRepository quotationRepository;
+
+    @Autowired(required = false)
+    private StockBalanceRepository stockBalanceRepository;
 
     public void setBankAccountRepository(BankAccountRepository bankAccountRepository) {
         this.bankAccountRepository = bankAccountRepository;
@@ -415,6 +425,8 @@ public class InvoiceServiceImpl implements InvoiceService {
                         if (item.getItemType() == ItemType.INVENTORY) {
                             Long whId = resolveWarehouseId(companyId, line.getWarehouseId());
 
+                            BigDecimal reservedToConsume = invoice.getQuotationId() != null ? line.getQuantity() : BigDecimal.ZERO;
+
                             StockMovement sm = stockService.issueStock(
                                     companyId,
                                     item.getId(),
@@ -424,7 +436,8 @@ public class InvoiceServiceImpl implements InvoiceService {
                                     StockSourceType.INVOICE,
                                     invoice.getId(),
                                     line.getId(),
-                                    null
+                                    null,
+                                    reservedToConsume
                             );
 
                             line.setUnitCost(sm.getUnitCost());
@@ -659,6 +672,37 @@ public class InvoiceServiceImpl implements InvoiceService {
         }
 
         if (invoice.getStatus() == InvoiceStatus.DRAFT) {
+            if (invoice.getQuotationId() != null) {
+                if (stockBalanceRepository != null) {
+                    for (InvoiceLine line : invoice.getLines()) {
+                        if (line.getItemId() != null) {
+                            itemRepository.findByCompanyIdAndId(companyId, line.getItemId()).ifPresent(item -> {
+                                if (item.getItemType() == ItemType.INVENTORY) {
+                                    Long whId = resolveWarehouseId(companyId, line.getWarehouseId());
+                                    stockBalanceRepository.findByItemIdAndWarehouseIdWithLock(item.getId(), whId)
+                                            .ifPresent(balance -> {
+                                                BigDecimal curRes = balance.getQtyReserved() != null
+                                                        ? balance.getQtyReserved() : BigDecimal.ZERO;
+                                                BigDecimal rel = line.getQuantity() != null
+                                                        ? line.getQuantity() : BigDecimal.ZERO;
+                                                BigDecimal updated = curRes.subtract(rel);
+                                                balance.setQtyReserved(updated.compareTo(BigDecimal.ZERO) > 0 ? updated : BigDecimal.ZERO);
+                                                stockBalanceRepository.save(balance);
+                                            });
+                                }
+                            });
+                        }
+                    }
+                }
+                if (quotationRepository != null) {
+                    quotationRepository.findByCompanyIdAndId(companyId, invoice.getQuotationId())
+                            .ifPresent(q -> {
+                                q.setStatus(QuotationStatus.SENT);
+                                q.setInvoiceId(null);
+                                quotationRepository.save(q);
+                            });
+                }
+            }
             invoice.setStatus(InvoiceStatus.VOID);
             Invoice saved = invoiceRepository.save(invoice);
             return mapToDtoWithCustomer(saved, null);
