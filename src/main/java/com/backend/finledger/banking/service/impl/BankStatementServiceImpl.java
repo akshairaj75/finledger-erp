@@ -252,7 +252,7 @@ public class BankStatementServiceImpl implements BankStatementService {
         if (raw == null || raw.trim().isEmpty()) return BigDecimal.ZERO;
         String clean = raw.replaceAll("^\"|\"$", "")
                 .replace(",", "")
-                .replace("AED", "")
+                .replaceAll("(?i)\\b(AED|SAR|USD|EUR|GBP|OMR|QAR|BHD|KWD)\\b", "")
                 .replace("$", "")
                 .trim();
         try {
