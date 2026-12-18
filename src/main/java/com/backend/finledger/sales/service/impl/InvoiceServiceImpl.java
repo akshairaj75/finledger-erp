@@ -37,6 +37,8 @@ import com.backend.finledger.banking.entity.BankAccount;
 import com.backend.finledger.banking.repository.BankAccountRepository;
 import com.backend.finledger.sales.dto.*;
 import com.backend.finledger.sales.entity.CreditNoteApplication;
+import com.backend.finledger.sales.entity.DeliveryNoteStatus;
+import com.backend.finledger.sales.repository.DeliveryNoteRepository;
 import com.backend.finledger.sales.entity.CreditNoteRefund;
 import com.backend.finledger.sales.entity.Customer;
 import com.backend.finledger.sales.entity.Invoice;
@@ -121,6 +123,13 @@ public class InvoiceServiceImpl implements InvoiceService {
 
     @Autowired(required = false)
     private StockBalanceRepository stockBalanceRepository;
+
+    @Autowired(required = false)
+    private DeliveryNoteRepository deliveryNoteRepository;
+
+    public void setDeliveryNoteRepository(DeliveryNoteRepository deliveryNoteRepository) {
+        this.deliveryNoteRepository = deliveryNoteRepository;
+    }
 
     public void setBankAccountRepository(BankAccountRepository bankAccountRepository) {
         this.bankAccountRepository = bankAccountRepository;
@@ -256,6 +265,23 @@ public class InvoiceServiceImpl implements InvoiceService {
 
         if (invoice.getStatus() != InvoiceStatus.DRAFT) {
             throw new BusinessException("INVOICE_NOT_EDITABLE", "Only draft invoices can be edited. Current status: " + invoice.getStatus());
+        }
+
+        if (invoice.getDeliveryNoteId() != null) {
+            List<InvoiceLine> existingLines = invoice.getLines();
+            if (request.lines() == null || request.lines().size() != existingLines.size()) {
+                throw new BusinessException("DELIVERY_NOTE_INVOICE_LOCKED",
+                        "Cannot add or remove lines on an invoice linked to a Delivery Note.");
+            }
+            for (int i = 0; i < existingLines.size(); i++) {
+                InvoiceLine existing = existingLines.get(i);
+                InvoiceLineRequest incoming = request.lines().get(i);
+                if (!java.util.Objects.equals(existing.getItemId(), incoming.itemId())
+                        || existing.getQuantity().compareTo(incoming.quantity()) != 0) {
+                    throw new BusinessException("DELIVERY_NOTE_INVOICE_LOCKED",
+                            "Cannot change items or quantities on an invoice linked to a Delivery Note.");
+                }
+            }
         }
 
         Customer customer = customerRepository.findByCompanyIdAndId(companyId, request.customerId())
@@ -705,6 +731,7 @@ public class InvoiceServiceImpl implements InvoiceService {
                             });
                 }
             }
+            unlinkDeliveryNoteOnVoid(companyId, invoice);
             invoice.setStatus(InvoiceStatus.VOID);
             Invoice saved = invoiceRepository.save(invoice);
             return mapToDtoWithCustomer(saved, null);
@@ -768,12 +795,33 @@ public class InvoiceServiceImpl implements InvoiceService {
             }
         }
 
+        unlinkDeliveryNoteOnVoid(companyId, invoice);
         invoice.setStatus(InvoiceStatus.VOID);
         invoice.setBalanceDue(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
 
         Invoice saved = invoiceRepository.save(invoice);
         Customer customer = customerRepository.findByCompanyIdAndId(companyId, invoice.getCustomerId()).orElse(null);
         return mapToDtoWithCustomer(saved, customer);
+    }
+
+    private void unlinkDeliveryNoteOnVoid(Long companyId, Invoice invoice) {
+        if (invoice.getDeliveryNoteId() == null) return;
+        if (deliveryNoteRepository != null) {
+            deliveryNoteRepository.findByCompanyIdAndId(companyId, invoice.getDeliveryNoteId())
+                    .ifPresent(dn -> {
+                        dn.setStatus(DeliveryNoteStatus.DISPATCHED);
+                        dn.setInvoiceId(null);
+                        deliveryNoteRepository.save(dn);
+                    });
+        }
+        if (invoice.getQuotationId() != null && quotationRepository != null) {
+            quotationRepository.findByCompanyIdAndId(companyId, invoice.getQuotationId())
+                    .ifPresent(q -> {
+                        q.setStatus(QuotationStatus.ACCEPTED);
+                        q.setInvoiceId(null);
+                        quotationRepository.save(q);
+                    });
+        }
     }
 
     @Override

@@ -18,6 +18,7 @@ import com.backend.finledger.crm.entity.QuotationStatus;
 import com.backend.finledger.crm.repository.QuotationRepository;
 import com.backend.finledger.inventory.entity.*;
 import com.backend.finledger.inventory.repository.ItemRepository;
+import com.backend.finledger.inventory.repository.StockBalanceRepository;
 import com.backend.finledger.inventory.repository.WarehouseRepository;
 import com.backend.finledger.inventory.service.StockService;
 import com.backend.finledger.ledger.dto.JournalEntryDto;
@@ -77,6 +78,13 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
 
     @Autowired(required = false)
     private FileStorageService fileStorageService;
+
+    @Autowired(required = false)
+    private StockBalanceRepository stockBalanceRepository;
+
+    public void setStockBalanceRepository(StockBalanceRepository stockBalanceRepository) {
+        this.stockBalanceRepository = stockBalanceRepository;
+    }
 
     public DeliveryNoteServiceImpl(
             DeliveryNoteRepository deliveryNoteRepository,
@@ -225,6 +233,21 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
         Company company = companyRepository.findById(companyId)
                 .orElseThrow(() -> new BusinessException("COMPANY_NOT_FOUND", "Company not found"));
 
+        Long defaultWhId = warehouseRepository.findFirstByCompanyIdAndIsDefaultTrue(companyId)
+                .or(() -> warehouseRepository.findByCompanyId(companyId).stream().findFirst())
+                .map(Warehouse::getId)
+                .orElse(null);
+
+        Map<Long, QuotationLine> qlById = Map.of();
+        if (dn.getQuotationId() != null) {
+            Quotation q = quotationRepository.findByCompanyIdAndId(companyId, dn.getQuotationId()).orElse(null);
+            if (q != null) {
+                qlById = q.getLines().stream()
+                        .filter(ql -> ql.getId() != null)
+                        .collect(Collectors.toMap(QuotationLine::getId, Function.identity(), (a, b) -> a));
+            }
+        }
+
         List<JournalLineRequest> journalLines = new ArrayList<>();
         for (DeliveryNoteLine line : dn.getLines()) {
             if (line.getItemId() == null) continue;
@@ -233,13 +256,16 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
 
             Long whId = line.getWarehouseId() != null ? line.getWarehouseId() : dn.getWarehouseId();
             if (whId == null) {
-                whId = warehouseRepository.findFirstByCompanyIdAndIsDefaultTrue(companyId)
-                        .or(() -> warehouseRepository.findByCompanyId(companyId).stream().findFirst())
-                        .map(Warehouse::getId)
-                        .orElseThrow(() -> new BusinessException("WAREHOUSE_REQUIRED", "No warehouse configured for dispatch"));
+                whId = defaultWhId;
+            }
+            if (whId == null) {
+                throw new BusinessException("WAREHOUSE_REQUIRED", "No warehouse configured for dispatch");
             }
 
-            BigDecimal reservedToConsume = dn.getQuotationId() != null ? line.getQuantity() : BigDecimal.ZERO;
+            QuotationLine ql = line.getQuotationLineId() != null ? qlById.get(line.getQuotationLineId()) : null;
+            BigDecimal quotedQty = (ql != null && ql.getQuantity() != null) ? ql.getQuantity() : line.getQuantity();
+            boolean sameAsDefaultWh = defaultWhId != null && whId.equals(defaultWhId);
+            BigDecimal reservedToConsume = (dn.getQuotationId() != null && sameAsDefaultWh) ? line.getQuantity() : BigDecimal.ZERO;
             StockMovement sm = stockService.issueStock(
                     companyId,
                     item.getId(),
@@ -252,6 +278,20 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
                     null,
                     reservedToConsume
             );
+
+            if (dn.getQuotationId() != null && defaultWhId != null && stockBalanceRepository != null) {
+                BigDecimal extraToRelease = sameAsDefaultWh ? quotedQty.subtract(line.getQuantity()) : quotedQty;
+                if (extraToRelease.compareTo(BigDecimal.ZERO) > 0) {
+                    stockBalanceRepository.findByItemIdAndWarehouseIdWithLock(item.getId(), defaultWhId)
+                            .ifPresent(balance -> {
+                                BigDecimal curRes = balance.getQtyReserved() != null
+                                        ? balance.getQtyReserved() : BigDecimal.ZERO;
+                                BigDecimal updated = curRes.subtract(extraToRelease);
+                                balance.setQtyReserved(updated.compareTo(BigDecimal.ZERO) > 0 ? updated : BigDecimal.ZERO);
+                                stockBalanceRepository.save(balance);
+                            });
+                }
+            }
 
             line.setUnitCost(sm.getUnitCost());
             BigDecimal cogsVal = line.getQuantity().multiply(sm.getUnitCost()).setScale(2, RoundingMode.HALF_UP);

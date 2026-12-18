@@ -11,6 +11,7 @@ import com.backend.finledger.crm.entity.QuotationStatus;
 import com.backend.finledger.crm.repository.QuotationRepository;
 import com.backend.finledger.inventory.entity.*;
 import com.backend.finledger.inventory.repository.ItemRepository;
+import com.backend.finledger.inventory.repository.StockBalanceRepository;
 import com.backend.finledger.inventory.repository.WarehouseRepository;
 import com.backend.finledger.inventory.service.StockService;
 import com.backend.finledger.ledger.dto.JournalEntryDto;
@@ -61,6 +62,7 @@ class DeliveryNoteTest {
     @Mock private CustomerRepository customerRepository;
     @Mock private ItemRepository itemRepository;
     @Mock private WarehouseRepository warehouseRepository;
+    @Mock private StockBalanceRepository stockBalanceRepository;
     @Mock private AccountRepository accountRepository;
     @Mock private CompanyRepository companyRepository;
     @Mock private InvoiceRepository invoiceRepository;
@@ -81,6 +83,7 @@ class DeliveryNoteTest {
                 deliveryNoteRepository, quotationRepository, customerRepository, itemRepository,
                 warehouseRepository, accountRepository, companyRepository, invoiceRepository,
                 numberSeriesService, stockService, postingService, invoiceService);
+        service.setStockBalanceRepository(stockBalanceRepository);
     }
 
     @AfterEach
@@ -169,6 +172,9 @@ class DeliveryNoteTest {
         JournalEntryDto je = mock(JournalEntryDto.class);
         when(je.id()).thenReturn(901L);
 
+        Warehouse defaultWh = new Warehouse();
+        defaultWh.setId(5L);
+        when(warehouseRepository.findFirstByCompanyIdAndIsDefaultTrue(1L)).thenReturn(Optional.of(defaultWh));
         when(deliveryNoteRepository.findByCompanyIdAndId(1L, 77L)).thenReturn(Optional.of(dn));
         when(companyRepository.findById(1L)).thenReturn(Optional.of(company));
         when(itemRepository.findByCompanyIdAndId(1L, 30L)).thenReturn(Optional.of(item));
@@ -237,6 +243,133 @@ class DeliveryNoteTest {
         assertEquals(DeliveryNoteStatus.INVOICED, dn.getStatus());
         assertEquals(QuotationStatus.INVOICED, q.getStatus());
         assertEquals(500L, res.invoiceId());
+    }
+
+    @Test
+    void dispatchFromNonDefaultWarehouseReleasesReservationInDefaultWarehouse() {
+        DeliveryNote dn = new DeliveryNote();
+        dn.setId(77L);
+        dn.setCompanyId(1L);
+        dn.setDeliveryNo("DLV-0001");
+        dn.setQuotationId(10L);
+        dn.setCustomerId(20L);
+        dn.setWarehouseId(6L);
+        dn.setDeliveryDate(LocalDate.now());
+        dn.setStatus(DeliveryNoteStatus.DRAFT);
+
+        DeliveryNoteLine dnl = new DeliveryNoteLine();
+        dnl.setId(201L);
+        dnl.setLineNo((short) 1);
+        dnl.setQuotationLineId(101L);
+        dnl.setItemId(30L);
+        dnl.setDescription("Air Purifier");
+        dnl.setQuantity(new BigDecimal("3"));
+        dnl.setWarehouseId(6L);
+        dn.addLine(dnl);
+
+        Quotation q = new Quotation();
+        q.setId(10L);
+        QuotationLine ql = new QuotationLine();
+        ql.setId(101L);
+        ql.setQuantity(new BigDecimal("3"));
+        q.getLines().add(ql);
+
+        Warehouse defaultWh = new Warehouse();
+        defaultWh.setId(5L);
+
+        Company company = new Company();
+        company.setId(1L);
+        company.setBaseCurrency("SAR");
+
+        Item item = new Item();
+        item.setId(30L);
+        item.setItemType(ItemType.INVENTORY);
+
+        StockMovement sm = new StockMovement();
+        sm.setUnitCost(new BigDecimal("100.0000"));
+
+        StockBalance defaultBalance = new StockBalance(30L, 5L);
+        defaultBalance.setQtyOnHand(new BigDecimal("5"));
+        defaultBalance.setQtyReserved(new BigDecimal("3"));
+
+        when(deliveryNoteRepository.findByCompanyIdAndId(1L, 77L)).thenReturn(Optional.of(dn));
+        when(companyRepository.findById(1L)).thenReturn(Optional.of(company));
+        when(warehouseRepository.findFirstByCompanyIdAndIsDefaultTrue(1L)).thenReturn(Optional.of(defaultWh));
+        when(quotationRepository.findByCompanyIdAndId(1L, 10L)).thenReturn(Optional.of(q));
+        when(itemRepository.findByCompanyIdAndId(1L, 30L)).thenReturn(Optional.of(item));
+        when(stockService.issueStock(eq(1L), eq(30L), eq(6L), eq(new BigDecimal("3")),
+                eq(MovementType.SALE), eq(StockSourceType.DELIVERY_NOTE), eq(77L), eq(201L), any(), eq(BigDecimal.ZERO)))
+                .thenReturn(sm);
+        when(stockBalanceRepository.findByItemIdAndWarehouseIdWithLock(30L, 5L)).thenReturn(Optional.of(defaultBalance));
+        when(deliveryNoteRepository.save(any(DeliveryNote.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        DeliveryNoteDto res = service.dispatchDeliveryNote(77L);
+        assertEquals(DeliveryNoteStatus.DISPATCHED, res.status());
+        assertEquals(0, defaultBalance.getQtyReserved().compareTo(BigDecimal.ZERO));
+    }
+
+    @Test
+    void partialDeliveryDispatchReleasesRemainingQuotedReservation() {
+        DeliveryNote dn = new DeliveryNote();
+        dn.setId(77L);
+        dn.setCompanyId(1L);
+        dn.setDeliveryNo("DLV-0001");
+        dn.setQuotationId(10L);
+        dn.setCustomerId(20L);
+        dn.setWarehouseId(5L);
+        dn.setDeliveryDate(LocalDate.now());
+        dn.setStatus(DeliveryNoteStatus.DRAFT);
+
+        DeliveryNoteLine dnl = new DeliveryNoteLine();
+        dnl.setId(201L);
+        dnl.setLineNo((short) 1);
+        dnl.setQuotationLineId(101L);
+        dnl.setItemId(30L);
+        dnl.setDescription("Air Purifier");
+        dnl.setQuantity(new BigDecimal("3"));
+        dnl.setWarehouseId(5L);
+        dn.addLine(dnl);
+
+        Quotation q = new Quotation();
+        q.setId(10L);
+        QuotationLine ql = new QuotationLine();
+        ql.setId(101L);
+        ql.setQuantity(new BigDecimal("5"));
+        q.getLines().add(ql);
+
+        Warehouse defaultWh = new Warehouse();
+        defaultWh.setId(5L);
+
+        Company company = new Company();
+        company.setId(1L);
+        company.setBaseCurrency("SAR");
+
+        Item item = new Item();
+        item.setId(30L);
+        item.setItemType(ItemType.INVENTORY);
+
+        StockMovement sm = new StockMovement();
+        sm.setUnitCost(new BigDecimal("100.0000"));
+
+        StockBalance defaultBalance = new StockBalance(30L, 5L);
+        defaultBalance.setQtyOnHand(new BigDecimal("5"));
+        // Simulate issueStock already consumed 3, leaving 2 reserved
+        defaultBalance.setQtyReserved(new BigDecimal("2"));
+
+        when(deliveryNoteRepository.findByCompanyIdAndId(1L, 77L)).thenReturn(Optional.of(dn));
+        when(companyRepository.findById(1L)).thenReturn(Optional.of(company));
+        when(warehouseRepository.findFirstByCompanyIdAndIsDefaultTrue(1L)).thenReturn(Optional.of(defaultWh));
+        when(quotationRepository.findByCompanyIdAndId(1L, 10L)).thenReturn(Optional.of(q));
+        when(itemRepository.findByCompanyIdAndId(1L, 30L)).thenReturn(Optional.of(item));
+        when(stockService.issueStock(eq(1L), eq(30L), eq(5L), eq(new BigDecimal("3")),
+                eq(MovementType.SALE), eq(StockSourceType.DELIVERY_NOTE), eq(77L), eq(201L), any(), eq(new BigDecimal("3"))))
+                .thenReturn(sm);
+        when(stockBalanceRepository.findByItemIdAndWarehouseIdWithLock(30L, 5L)).thenReturn(Optional.of(defaultBalance));
+        when(deliveryNoteRepository.save(any(DeliveryNote.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        DeliveryNoteDto res = service.dispatchDeliveryNote(77L);
+        assertEquals(DeliveryNoteStatus.DISPATCHED, res.status());
+        assertEquals(0, defaultBalance.getQtyReserved().compareTo(BigDecimal.ZERO));
     }
 }
 
