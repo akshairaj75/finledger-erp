@@ -15,6 +15,7 @@ public interface DeliveryNoteService {
     DeliveryNoteDto createFromQuotation(Long quotationId);
     DeliveryNoteDto updateDeliveryNote(Long id, DeliveryNoteRequest request);
     DeliveryNoteDto dispatchDeliveryNote(Long id);
+    DeliveryNoteDto dispatchDeliveryNote(Long id, boolean createBackorder);
     ConvertToInvoiceResponse convertToInvoice(Long id);
     ConvertToInvoiceResponse convertToInvoice(Long id, LocalDate invoiceDate);
     DeliveryNoteDto voidDeliveryNote(Long id, String reason);

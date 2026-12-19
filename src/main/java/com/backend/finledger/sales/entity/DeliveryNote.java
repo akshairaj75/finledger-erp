@@ -26,6 +26,9 @@ public class DeliveryNote extends BaseEntity {
     @Column(name = "quotation_id")
     private Long quotationId;
 
+    @Column(name = "parent_delivery_note_id")
+    private Long parentDeliveryNoteId;
+
     @Column(name = "customer_id", nullable = false)
     private Long customerId;
 
@@ -77,6 +80,9 @@ public class DeliveryNote extends BaseEntity {
 
     public Long getQuotationId() { return quotationId; }
     public void setQuotationId(Long quotationId) { this.quotationId = quotationId; }
+
+    public Long getParentDeliveryNoteId() { return parentDeliveryNoteId; }
+    public void setParentDeliveryNoteId(Long parentDeliveryNoteId) { this.parentDeliveryNoteId = parentDeliveryNoteId; }
 
     public Long getCustomerId() { return customerId; }
     public void setCustomerId(Long customerId) { this.customerId = customerId; }

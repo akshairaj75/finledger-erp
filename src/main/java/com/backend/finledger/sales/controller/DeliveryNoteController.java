@@ -58,8 +58,10 @@ public class DeliveryNoteController {
 
     @PostMapping("/{id}/dispatch")
     @PreAuthorize("hasAuthority('INVOICE_SEND') or hasAuthority('INVOICE_CREATE') or hasAuthority('STOCK_ADJUST')")
-    public ResponseEntity<DeliveryNoteDto> dispatch(@PathVariable Long id) {
-        return ResponseEntity.ok(deliveryNoteService.dispatchDeliveryNote(id));
+    public ResponseEntity<DeliveryNoteDto> dispatch(
+            @PathVariable Long id,
+            @RequestParam(defaultValue = "false") boolean createBackorder) {
+        return ResponseEntity.ok(deliveryNoteService.dispatchDeliveryNote(id, createBackorder));
     }
 
     @PostMapping("/{id}/convert-to-invoice")

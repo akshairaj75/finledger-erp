@@ -149,7 +149,33 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
                 .stream()
                 .filter(d -> d.getStatus() != DeliveryNoteStatus.VOID)
                 .toList();
-        if (!existing.isEmpty()) {
+        DeliveryNote openDraft = existing.stream()
+                .filter(d -> d.getStatus() == DeliveryNoteStatus.DRAFT)
+                .findFirst()
+                .orElse(null);
+        if (openDraft != null) {
+            return mapToDto(openDraft);
+        }
+
+        Map<Long, BigDecimal> alreadyAllocated = existing.isEmpty()
+                ? Map.of()
+                : computeAlreadyAllocatedByQuotationLine(companyId, quotationId, null);
+
+        List<QuotationLine> linesToDeliver = new ArrayList<>();
+        Map<Long, BigDecimal> remainingByQlId = new java.util.HashMap<>();
+        for (QuotationLine ql : quotation.getLines()) {
+            BigDecimal allocated = ql.getId() != null
+                    ? alreadyAllocated.getOrDefault(ql.getId(), BigDecimal.ZERO)
+                    : BigDecimal.ZERO;
+            BigDecimal remaining = ql.getQuantity().subtract(allocated);
+            if (remaining.compareTo(BigDecimal.ZERO) > 0) {
+                linesToDeliver.add(ql);
+                if (ql.getId() != null) {
+                    remainingByQlId.put(ql.getId(), remaining);
+                }
+            }
+        }
+        if (!existing.isEmpty() && linesToDeliver.isEmpty()) {
             return mapToDto(existing.get(0));
         }
 
@@ -167,16 +193,21 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
         dn.setDeliveryDate(LocalDate.now());
         dn.setStatus(DeliveryNoteStatus.DRAFT);
         dn.setShippingAddress(customer.getBillingAddress());
-        dn.setNotes("Created from Quotation " + quotation.getQuotationNo());
+        dn.setNotes(existing.isEmpty()
+                ? "Created from Quotation " + quotation.getQuotationNo()
+                : "Remaining delivery from Quotation " + quotation.getQuotationNo());
 
         short lineNo = 1;
-        for (QuotationLine ql : quotation.getLines()) {
+        for (QuotationLine ql : linesToDeliver) {
             DeliveryNoteLine dnl = new DeliveryNoteLine();
             dnl.setLineNo(lineNo++);
             dnl.setQuotationLineId(ql.getId());
             dnl.setItemId(ql.getItemId());
             dnl.setDescription(ql.getDescription());
-            dnl.setQuantity(ql.getQuantity());
+            BigDecimal qty = ql.getId() != null
+                    ? remainingByQlId.getOrDefault(ql.getId(), ql.getQuantity())
+                    : ql.getQuantity();
+            dnl.setQuantity(qty);
             dnl.setWarehouseId(defaultWh != null ? defaultWh.getId() : null);
             dn.addLine(dnl);
         }
@@ -196,7 +227,7 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
         }
 
         if (dn.getQuotationId() != null) {
-            validateRequestLinesAgainstQuotation(companyId, dn.getQuotationId(), request.lines());
+            validateRequestLinesAgainstQuotation(companyId, dn.getQuotationId(), dn.getId(), request.lines());
         }
 
         dn.setDeliveryDate(request.deliveryDate());
@@ -226,6 +257,11 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
 
     @Override
     public DeliveryNoteDto dispatchDeliveryNote(Long id) {
+        return dispatchDeliveryNote(id, false);
+    }
+
+    @Override
+    public DeliveryNoteDto dispatchDeliveryNote(Long id, boolean createBackorder) {
         Long companyId = CurrentUser.getCompanyId();
         DeliveryNote dn = deliveryNoteRepository.findByCompanyIdAndId(companyId, id)
                 .orElseThrow(() -> new BusinessException("DELIVERY_NOTE_NOT_FOUND", "Delivery note not found with id: " + id));
@@ -243,6 +279,7 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
                 .orElse(null);
 
         Map<Long, QuotationLine> qlById = Map.of();
+        Map<Long, BigDecimal> alreadyAllocatedByQlId = Map.of();
         if (dn.getQuotationId() != null) {
             Quotation q = quotationRepository.findByCompanyIdAndId(companyId, dn.getQuotationId())
                     .orElseThrow(() -> new BusinessException("QUOTATION_NOT_FOUND",
@@ -250,9 +287,11 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
             qlById = q.getLines().stream()
                     .filter(ql -> ql.getId() != null)
                     .collect(Collectors.toMap(QuotationLine::getId, Function.identity(), (a, b) -> a));
-            validateDeliveryLinesAgainstQuotation(dn.getLines(), qlById);
+            alreadyAllocatedByQlId = computeAlreadyAllocatedByQuotationLine(companyId, dn.getQuotationId(), dn.getId());
+            validateDeliveryLinesAgainstQuotation(dn.getLines(), qlById, alreadyAllocatedByQlId);
         }
 
+        List<DeliveryNoteLine> backorderLines = new ArrayList<>();
         List<JournalLineRequest> journalLines = new ArrayList<>();
         for (DeliveryNoteLine line : dn.getLines()) {
             if (line.getItemId() == null) continue;
@@ -268,7 +307,13 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
             }
 
             QuotationLine ql = line.getQuotationLineId() != null ? qlById.get(line.getQuotationLineId()) : null;
-            BigDecimal quotedQty = (ql != null && ql.getQuantity() != null) ? ql.getQuantity() : line.getQuantity();
+            BigDecimal allocatedBefore = line.getQuotationLineId() != null
+                    ? alreadyAllocatedByQlId.getOrDefault(line.getQuotationLineId(), BigDecimal.ZERO)
+                    : BigDecimal.ZERO;
+            BigDecimal remainingAllowed = (ql != null && ql.getQuantity() != null)
+                    ? ql.getQuantity().subtract(allocatedBefore)
+                    : line.getQuantity();
+            BigDecimal remainingAfter = remainingAllowed.subtract(line.getQuantity());
             boolean sameAsDefaultWh = defaultWhId != null && whId.equals(defaultWhId);
             BigDecimal reservedToConsume = (dn.getQuotationId() != null && sameAsDefaultWh) ? line.getQuantity() : BigDecimal.ZERO;
             StockMovement sm = stockService.issueStock(
@@ -284,8 +329,16 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
                     reservedToConsume
             );
 
-            if (dn.getQuotationId() != null && defaultWhId != null && stockBalanceRepository != null) {
-                BigDecimal extraToRelease = sameAsDefaultWh ? quotedQty.subtract(line.getQuantity()) : quotedQty;
+            if (createBackorder && dn.getQuotationId() != null && remainingAfter.compareTo(BigDecimal.ZERO) > 0) {
+                DeliveryNoteLine boLine = new DeliveryNoteLine();
+                boLine.setQuotationLineId(line.getQuotationLineId());
+                boLine.setItemId(line.getItemId());
+                boLine.setDescription(line.getDescription());
+                boLine.setQuantity(remainingAfter);
+                boLine.setWarehouseId(whId);
+                backorderLines.add(boLine);
+            } else if (dn.getQuotationId() != null && defaultWhId != null && stockBalanceRepository != null) {
+                BigDecimal extraToRelease = sameAsDefaultWh ? remainingAfter : remainingAllowed;
                 if (extraToRelease.compareTo(BigDecimal.ZERO) > 0) {
                     stockBalanceRepository.findByItemIdAndWarehouseIdWithLock(item.getId(), defaultWhId)
                             .ifPresent(balance -> {
@@ -306,22 +359,21 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
                     cogsAcc = accountRepository.findByCompanyIdAndCode(companyId, "5100")
                             .or(() -> accountRepository.findByCompanyIdAndCode(companyId, "5000"))
                             .map(Account::getId)
-                            .orElse(null);
+                            .orElseThrow(() -> new BusinessException("COGS_ACCOUNT_NOT_CONFIGURED",
+                                    "No COGS account configured for item " + item.getSku()));
                 }
                 Long invAcc = item.getInventoryAccountId();
                 if (invAcc == null) {
-                    invAcc = accountRepository.findByCompanyIdAndCode(companyId, "1400")
-                            .or(() -> accountRepository.findByCompanyIdAndCode(companyId, "1300"))
+                    invAcc = accountRepository.findByCompanyIdAndCode(companyId, "1300")
                             .map(Account::getId)
-                            .orElse(null);
+                            .orElseThrow(() -> new BusinessException("INVENTORY_ACCOUNT_NOT_CONFIGURED",
+                                    "No Inventory account configured for item " + item.getSku()));
                 }
 
-                if (cogsAcc != null && invAcc != null) {
-                    journalLines.add(new JournalLineRequest(
-                            cogsAcc, null, "COGS - " + dn.getDeliveryNo(), cogsVal, BigDecimal.ZERO, null, null));
-                    journalLines.add(new JournalLineRequest(
-                            invAcc, null, "Inventory Issue - " + dn.getDeliveryNo(), BigDecimal.ZERO, cogsVal, null, null));
-                }
+                journalLines.add(new JournalLineRequest(
+                        cogsAcc, null, "COGS - " + dn.getDeliveryNo(), cogsVal, BigDecimal.ZERO, null, null));
+                journalLines.add(new JournalLineRequest(
+                        invAcc, null, "Inventory Issue - " + dn.getDeliveryNo(), BigDecimal.ZERO, cogsVal, null, null));
             }
         }
 
@@ -342,12 +394,53 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
 
         dn.setStatus(DeliveryNoteStatus.DISPATCHED);
         DeliveryNote saved = deliveryNoteRepository.save(dn);
+
+        if (createBackorder && !backorderLines.isEmpty()) {
+            DeliveryNote backorder = new DeliveryNote();
+            backorder.setCompanyId(companyId);
+            backorder.setDeliveryNo(numberSeriesService.generateNextNumber(companyId, DocType.DELIVERY_NOTE));
+            backorder.setQuotationId(dn.getQuotationId());
+            backorder.setParentDeliveryNoteId(dn.getId());
+            backorder.setCustomerId(dn.getCustomerId());
+            backorder.setWarehouseId(dn.getWarehouseId());
+            backorder.setDeliveryDate(dn.getDeliveryDate());
+            backorder.setStatus(DeliveryNoteStatus.DRAFT);
+            backorder.setShippingAddress(dn.getShippingAddress());
+            backorder.setNotes("Backorder from " + dn.getDeliveryNo());
+            short boLineNo = 1;
+            for (DeliveryNoteLine boLine : backorderLines) {
+                boLine.setLineNo(boLineNo++);
+                backorder.addLine(boLine);
+            }
+            deliveryNoteRepository.save(backorder);
+        }
+
         return mapToDto(saved);
+    }
+
+    private Map<Long, BigDecimal> computeAlreadyAllocatedByQuotationLine(
+            Long companyId,
+            Long quotationId,
+            Long excludeDeliveryNoteId) {
+        Map<Long, BigDecimal> totals = new java.util.HashMap<>();
+        List<DeliveryNote> existing = deliveryNoteRepository.findByCompanyIdAndQuotationId(companyId, quotationId);
+        if (existing == null) return totals;
+        for (DeliveryNote other : existing) {
+            if (other.getStatus() == DeliveryNoteStatus.VOID) continue;
+            if (excludeDeliveryNoteId != null && excludeDeliveryNoteId.equals(other.getId())) continue;
+            for (DeliveryNoteLine ol : other.getLines()) {
+                if (ol.getQuotationLineId() != null && ol.getQuantity() != null) {
+                    totals.merge(ol.getQuotationLineId(), ol.getQuantity(), BigDecimal::add);
+                }
+            }
+        }
+        return totals;
     }
 
     private void validateRequestLinesAgainstQuotation(
             Long companyId,
             Long quotationId,
+            Long currentDeliveryNoteId,
             List<DeliveryNoteLineRequest> lines) {
         Quotation q = quotationRepository.findByCompanyIdAndId(companyId, quotationId)
                 .orElseThrow(() -> new BusinessException("QUOTATION_NOT_FOUND",
@@ -355,26 +448,28 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
         Map<Long, QuotationLine> qlById = q.getLines().stream()
                 .filter(ql -> ql.getId() != null)
                 .collect(Collectors.toMap(QuotationLine::getId, Function.identity(), (a, b) -> a));
+        Map<Long, BigDecimal> alreadyAllocated = computeAlreadyAllocatedByQuotationLine(companyId, quotationId, currentDeliveryNoteId);
         java.util.Set<Long> seen = new java.util.HashSet<>();
         if (lines == null || lines.isEmpty()) {
             throw new BusinessException("DELIVERY_NOTE_INVALID_QUANTITY",
                     "Delivery note must contain at least one line.");
         }
         for (DeliveryNoteLineRequest line : lines) {
-            validateSingleLineAgainstQuotation(line.quotationLineId(), line.itemId(), line.quantity(), qlById, seen);
+            validateSingleLineAgainstQuotation(line.quotationLineId(), line.itemId(), line.quantity(), qlById, alreadyAllocated, seen);
         }
     }
 
     private void validateDeliveryLinesAgainstQuotation(
             List<DeliveryNoteLine> lines,
-            Map<Long, QuotationLine> qlById) {
+            Map<Long, QuotationLine> qlById,
+            Map<Long, BigDecimal> alreadyAllocated) {
         java.util.Set<Long> seen = new java.util.HashSet<>();
         if (lines == null || lines.isEmpty()) {
             throw new BusinessException("DELIVERY_NOTE_INVALID_QUANTITY",
                     "Delivery note must contain at least one line.");
         }
         for (DeliveryNoteLine line : lines) {
-            validateSingleLineAgainstQuotation(line.getQuotationLineId(), line.getItemId(), line.getQuantity(), qlById, seen);
+            validateSingleLineAgainstQuotation(line.getQuotationLineId(), line.getItemId(), line.getQuantity(), qlById, alreadyAllocated, seen);
         }
     }
 
@@ -383,6 +478,7 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
             Long itemId,
             BigDecimal quantity,
             Map<Long, QuotationLine> qlById,
+            Map<Long, BigDecimal> alreadyAllocated,
             java.util.Set<Long> seen) {
         if (quotationLineId == null || !qlById.containsKey(quotationLineId)) {
             throw new BusinessException("DELIVERY_NOTE_LINE_NOT_IN_QUOTATION",
@@ -401,9 +497,13 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
             throw new BusinessException("DELIVERY_NOTE_INVALID_QUANTITY",
                     "Delivery note line quantity must be greater than zero.");
         }
-        if (ql.getQuantity() != null && quantity.compareTo(ql.getQuantity()) > 0) {
-            throw new BusinessException("DELIVERY_NOTE_QTY_EXCEEDS_QUOTATION",
-                    "Delivery note quantity (" + quantity + ") cannot exceed quoted quantity (" + ql.getQuantity() + ").");
+        if (ql.getQuantity() != null) {
+            BigDecimal used = alreadyAllocated.getOrDefault(quotationLineId, BigDecimal.ZERO);
+            BigDecimal remaining = ql.getQuantity().subtract(used);
+            if (quantity.compareTo(remaining) > 0) {
+                throw new BusinessException("DELIVERY_NOTE_QTY_EXCEEDS_QUOTATION",
+                        "Delivery note quantity (" + quantity + ") cannot exceed remaining quoted quantity (" + remaining + ").");
+            }
         }
     }
 
@@ -633,17 +733,41 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
         Invoice inv = dn.getInvoiceId() != null
                 ? invoiceRepository.findByCompanyIdAndId(dn.getCompanyId(), dn.getInvoiceId()).orElse(null) : null;
 
+        Map<Long, BigDecimal> alreadyAllocated = (quote != null && dn.getQuotationId() != null)
+                ? computeAlreadyAllocatedByQuotationLine(dn.getCompanyId(), dn.getQuotationId(), dn.getId())
+                : Map.of();
         Map<Long, BigDecimal> quotedQtyByLineId = quote != null
                 ? quote.getLines().stream()
                         .filter(ql -> ql.getId() != null)
-                        .collect(Collectors.toMap(QuotationLine::getId, QuotationLine::getQuantity, (a, b) -> a))
+                        .collect(Collectors.toMap(
+                                QuotationLine::getId,
+                                ql -> {
+                                    BigDecimal used = alreadyAllocated.getOrDefault(ql.getId(), BigDecimal.ZERO);
+                                    BigDecimal rem = ql.getQuantity().subtract(used);
+                                    return rem.compareTo(BigDecimal.ZERO) > 0 ? rem : BigDecimal.ZERO;
+                                },
+                                (a, b) -> a))
                 : Map.of();
 
-        List<DeliveryNoteLineDto> lineDtos = dn.getLines().stream().map(l -> {
+        boolean hasShortage = false;
+        boolean checkStock = dn.getStatus() == DeliveryNoteStatus.DRAFT && stockBalanceRepository != null;
+        List<DeliveryNoteLineDto> lineDtos = new ArrayList<>();
+        for (DeliveryNoteLine l : dn.getLines()) {
             Item item = l.getItemId() != null
                     ? itemRepository.findByCompanyIdAndId(dn.getCompanyId(), l.getItemId()).orElse(null) : null;
+            if (checkStock && item != null && item.getItemType() == ItemType.INVENTORY && l.getQuantity() != null) {
+                Long whId = l.getWarehouseId() != null ? l.getWarehouseId() : dn.getWarehouseId();
+                BigDecimal onHand = whId != null
+                        ? stockBalanceRepository.findByItemIdAndWarehouseId(item.getId(), whId)
+                                .map(StockBalance::getQtyOnHand)
+                                .orElse(BigDecimal.ZERO)
+                        : BigDecimal.ZERO;
+                if (onHand.compareTo(l.getQuantity()) < 0) {
+                    hasShortage = true;
+                }
+            }
             BigDecimal quotedQty = l.getQuotationLineId() != null ? quotedQtyByLineId.get(l.getQuotationLineId()) : null;
-            return new DeliveryNoteLineDto(
+            lineDtos.add(new DeliveryNoteLineDto(
                     l.getId(),
                     l.getLineNo(),
                     l.getQuotationLineId(),
@@ -655,8 +779,12 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
                     l.getUnitCost(),
                     l.getWarehouseId(),
                     quotedQty
-            );
-        }).toList();
+            ));
+        }
+
+        String stockStatus = dn.getStatus() == DeliveryNoteStatus.DRAFT
+                ? (hasShortage ? "SHORTAGE" : "READY")
+                : null;
 
         return new DeliveryNoteDto(
                 dn.getId(),
@@ -678,7 +806,9 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
                 dn.getJournalEntryId(),
                 dn.getInvoiceId(),
                 inv != null ? inv.getInvoiceNo() : null,
-                lineDtos
+                lineDtos,
+                dn.getParentDeliveryNoteId(),
+                stockStatus
         );
     }
 }
