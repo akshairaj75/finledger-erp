@@ -9,6 +9,7 @@ import com.backend.finledger.sales.service.DeliveryNoteService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -63,8 +64,10 @@ public class DeliveryNoteController {
 
     @PostMapping("/{id}/convert-to-invoice")
     @PreAuthorize("hasAuthority('QUOTATION_CONVERT') or hasAuthority('INVOICE_CREATE')")
-    public ResponseEntity<ConvertToInvoiceResponse> convertToInvoice(@PathVariable Long id) {
-        return ResponseEntity.ok(deliveryNoteService.convertToInvoice(id));
+    public ResponseEntity<ConvertToInvoiceResponse> convertToInvoice(
+            @PathVariable Long id,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) java.time.LocalDate invoiceDate) {
+        return ResponseEntity.ok(deliveryNoteService.convertToInvoice(id, invoiceDate));
     }
 
     @PostMapping("/{id}/void")

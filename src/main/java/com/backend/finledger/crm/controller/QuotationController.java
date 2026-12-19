@@ -11,6 +11,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -81,8 +82,10 @@ public class QuotationController {
 
     @PostMapping("/{id}/convert-to-invoice")
     @PreAuthorize("hasAuthority('QUOTATION_CONVERT')")
-    public ResponseEntity<ConvertToInvoiceResponse> convertToInvoice(@PathVariable Long id) {
-        return ResponseEntity.ok(quotationService.convertToInvoice(id));
+    public ResponseEntity<ConvertToInvoiceResponse> convertToInvoice(
+            @PathVariable Long id,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) java.time.LocalDate invoiceDate) {
+        return ResponseEntity.ok(quotationService.convertToInvoice(id, invoiceDate));
     }
 
     @GetMapping("/{id}/pdf")

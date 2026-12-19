@@ -1,5 +1,7 @@
 package com.backend.finledger;
 
+import com.backend.finledger.common.BusinessException;
+
 import com.backend.finledger.common.DocType;
 import com.backend.finledger.common.NumberSeriesService;
 import com.backend.finledger.company.entity.Company;
@@ -21,6 +23,8 @@ import com.backend.finledger.ledger.entity.AccountType;
 import com.backend.finledger.ledger.repository.AccountRepository;
 import com.backend.finledger.ledger.service.PostingService;
 import com.backend.finledger.sales.dto.DeliveryNoteDto;
+import com.backend.finledger.sales.dto.DeliveryNoteLineRequest;
+import com.backend.finledger.sales.dto.DeliveryNoteRequest;
 import com.backend.finledger.sales.dto.InvoiceDto;
 import com.backend.finledger.sales.dto.InvoiceRequest;
 import com.backend.finledger.sales.entity.Customer;
@@ -150,11 +154,21 @@ class DeliveryNoteTest {
         DeliveryNoteLine dnl = new DeliveryNoteLine();
         dnl.setId(201L);
         dnl.setLineNo((short) 1);
+        dnl.setQuotationLineId(101L);
         dnl.setItemId(30L);
         dnl.setDescription("Air Purifier");
         dnl.setQuantity(new BigDecimal("3"));
         dnl.setWarehouseId(5L);
         dn.addLine(dnl);
+
+        Quotation q = new Quotation();
+        q.setId(10L);
+        q.setCompanyId(1L);
+        QuotationLine ql = new QuotationLine();
+        ql.setId(101L);
+        ql.setItemId(30L);
+        ql.setQuantity(new BigDecimal("3"));
+        q.addLine(ql);
 
         Company company = new Company();
         company.setId(1L);
@@ -175,6 +189,7 @@ class DeliveryNoteTest {
         Warehouse defaultWh = new Warehouse();
         defaultWh.setId(5L);
         when(warehouseRepository.findFirstByCompanyIdAndIsDefaultTrue(1L)).thenReturn(Optional.of(defaultWh));
+        when(quotationRepository.findByCompanyIdAndId(1L, 10L)).thenReturn(Optional.of(q));
         when(deliveryNoteRepository.findByCompanyIdAndId(1L, 77L)).thenReturn(Optional.of(dn));
         when(companyRepository.findById(1L)).thenReturn(Optional.of(company));
         when(itemRepository.findByCompanyIdAndId(1L, 30L)).thenReturn(Optional.of(item));
@@ -271,6 +286,7 @@ class DeliveryNoteTest {
         q.setId(10L);
         QuotationLine ql = new QuotationLine();
         ql.setId(101L);
+        ql.setItemId(30L);
         ql.setQuantity(new BigDecimal("3"));
         q.getLines().add(ql);
 
@@ -334,6 +350,7 @@ class DeliveryNoteTest {
         q.setId(10L);
         QuotationLine ql = new QuotationLine();
         ql.setId(101L);
+        ql.setItemId(30L);
         ql.setQuantity(new BigDecimal("5"));
         q.getLines().add(ql);
 
@@ -370,6 +387,184 @@ class DeliveryNoteTest {
         DeliveryNoteDto res = service.dispatchDeliveryNote(77L);
         assertEquals(DeliveryNoteStatus.DISPATCHED, res.status());
         assertEquals(0, defaultBalance.getQtyReserved().compareTo(BigDecimal.ZERO));
+    }
+
+    @Test
+    void updateDeliveryNoteRejectsQuantityExceedingQuotation() {
+        DeliveryNote dn = new DeliveryNote();
+        dn.setId(77L);
+        dn.setCompanyId(1L);
+        dn.setQuotationId(10L);
+        dn.setStatus(DeliveryNoteStatus.DRAFT);
+
+        Quotation q = new Quotation();
+        q.setId(10L);
+        q.setCompanyId(1L);
+        QuotationLine ql = new QuotationLine();
+        ql.setId(101L);
+        ql.setItemId(30L);
+        ql.setQuantity(new BigDecimal("5"));
+        q.addLine(ql);
+
+        when(deliveryNoteRepository.findByCompanyIdAndId(1L, 77L)).thenReturn(Optional.of(dn));
+        when(quotationRepository.findByCompanyIdAndId(1L, 10L)).thenReturn(Optional.of(q));
+
+        DeliveryNoteRequest req = new DeliveryNoteRequest(
+                LocalDate.now(), 5L, null, null, null, null,
+                List.of(new DeliveryNoteLineRequest((short) 1, 101L, 30L, "Widget", new BigDecimal("8"), 5L))
+        );
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.updateDeliveryNote(77L, req));
+        assertEquals("DELIVERY_NOTE_QTY_EXCEEDS_QUOTATION", ex.getCode());
+    }
+
+    @Test
+    void updateDeliveryNoteRejectsUnquotedOrMismatchedLine() {
+        DeliveryNote dn = new DeliveryNote();
+        dn.setId(77L);
+        dn.setCompanyId(1L);
+        dn.setQuotationId(10L);
+        dn.setStatus(DeliveryNoteStatus.DRAFT);
+
+        Quotation q = new Quotation();
+        q.setId(10L);
+        q.setCompanyId(1L);
+        QuotationLine ql = new QuotationLine();
+        ql.setId(101L);
+        ql.setItemId(30L);
+        ql.setQuantity(new BigDecimal("5"));
+        q.addLine(ql);
+
+        when(deliveryNoteRepository.findByCompanyIdAndId(1L, 77L)).thenReturn(Optional.of(dn));
+        when(quotationRepository.findByCompanyIdAndId(1L, 10L)).thenReturn(Optional.of(q));
+
+        DeliveryNoteRequest unquotedReq = new DeliveryNoteRequest(
+                LocalDate.now(), 5L, null, null, null, null,
+                List.of(new DeliveryNoteLineRequest((short) 1, null, 30L, "Extra", new BigDecimal("1"), 5L))
+        );
+        assertEquals("DELIVERY_NOTE_LINE_NOT_IN_QUOTATION",
+                assertThrows(BusinessException.class, () -> service.updateDeliveryNote(77L, unquotedReq)).getCode());
+
+        DeliveryNoteRequest wrongItemReq = new DeliveryNoteRequest(
+                LocalDate.now(), 5L, null, null, null, null,
+                List.of(new DeliveryNoteLineRequest((short) 1, 101L, 99L, "Wrong Item", new BigDecimal("2"), 5L))
+        );
+        assertEquals("DELIVERY_NOTE_LINE_NOT_IN_QUOTATION",
+                assertThrows(BusinessException.class, () -> service.updateDeliveryNote(77L, wrongItemReq)).getCode());
+    }
+
+    @Test
+    void updateDeliveryNoteRejectsDuplicateQuotationLine() {
+        DeliveryNote dn = new DeliveryNote();
+        dn.setId(77L);
+        dn.setCompanyId(1L);
+        dn.setQuotationId(10L);
+        dn.setStatus(DeliveryNoteStatus.DRAFT);
+
+        Quotation q = new Quotation();
+        q.setId(10L);
+        q.setCompanyId(1L);
+        QuotationLine ql = new QuotationLine();
+        ql.setId(101L);
+        ql.setItemId(30L);
+        ql.setQuantity(new BigDecimal("5"));
+        q.addLine(ql);
+
+        when(deliveryNoteRepository.findByCompanyIdAndId(1L, 77L)).thenReturn(Optional.of(dn));
+        when(quotationRepository.findByCompanyIdAndId(1L, 10L)).thenReturn(Optional.of(q));
+
+        DeliveryNoteRequest dupReq = new DeliveryNoteRequest(
+                LocalDate.now(), 5L, null, null, null, null,
+                List.of(
+                        new DeliveryNoteLineRequest((short) 1, 101L, 30L, "Widget", new BigDecimal("4"), 5L),
+                        new DeliveryNoteLineRequest((short) 2, 101L, 30L, "Widget", new BigDecimal("4"), 5L)
+                )
+        );
+        assertEquals("DELIVERY_NOTE_DUPLICATE_LINE",
+                assertThrows(BusinessException.class, () -> service.updateDeliveryNote(77L, dupReq)).getCode());
+    }
+
+    @Test
+    void dispatchRejectsQuantityExceedingQuotation() {
+        DeliveryNote dn = new DeliveryNote();
+        dn.setId(77L);
+        dn.setCompanyId(1L);
+        dn.setQuotationId(10L);
+        dn.setWarehouseId(5L);
+        dn.setStatus(DeliveryNoteStatus.DRAFT);
+
+        DeliveryNoteLine dnl = new DeliveryNoteLine();
+        dnl.setId(201L);
+        dnl.setLineNo((short) 1);
+        dnl.setQuotationLineId(101L);
+        dnl.setItemId(30L);
+        dnl.setDescription("Widget");
+        dnl.setQuantity(new BigDecimal("8"));
+        dnl.setWarehouseId(5L);
+        dn.addLine(dnl);
+
+        Quotation q = new Quotation();
+        q.setId(10L);
+        q.setCompanyId(1L);
+        QuotationLine ql = new QuotationLine();
+        ql.setId(101L);
+        ql.setItemId(30L);
+        ql.setQuantity(new BigDecimal("5"));
+        q.addLine(ql);
+
+        Company company = new Company();
+        company.setId(1L);
+        company.setBaseCurrency("SAR");
+
+        when(deliveryNoteRepository.findByCompanyIdAndId(1L, 77L)).thenReturn(Optional.of(dn));
+        when(companyRepository.findById(1L)).thenReturn(Optional.of(company));
+        when(quotationRepository.findByCompanyIdAndId(1L, 10L)).thenReturn(Optional.of(q));
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.dispatchDeliveryNote(77L));
+        assertEquals("DELIVERY_NOTE_QTY_EXCEEDS_QUOTATION", ex.getCode());
+    }
+
+    @Test
+    void convertToInvoiceUsesRequestedInvoiceDate() {
+        DeliveryNote dn = new DeliveryNote();
+        dn.setId(77L);
+        dn.setCompanyId(1L);
+        dn.setDeliveryNo("DLV-0077");
+        dn.setCustomerId(20L);
+        dn.setDeliveryDate(LocalDate.of(2026, 9, 15));
+        dn.setStatus(DeliveryNoteStatus.DISPATCHED);
+
+        DeliveryNoteLine dnl = new DeliveryNoteLine();
+        dnl.setLineNo((short) 1);
+        dnl.setItemId(30L);
+        dnl.setDescription("Widget");
+        dnl.setQuantity(new BigDecimal("2"));
+        dnl.setWarehouseId(5L);
+        dn.addLine(dnl);
+
+        Account incomeAcc = new Account();
+        incomeAcc.setId(400L);
+        incomeAcc.setCode("4100");
+        incomeAcc.setAccountType(AccountType.INCOME);
+
+        Item item = new Item();
+        item.setId(30L);
+        item.setIncomeAccountId(400L);
+
+        InvoiceDto invDto = mock(InvoiceDto.class);
+        when(invDto.id()).thenReturn(500L);
+        when(invDto.invoiceNo()).thenReturn("DRAFT-500");
+
+        when(deliveryNoteRepository.findByCompanyIdAndId(1L, 77L)).thenReturn(Optional.of(dn));
+        when(accountRepository.findByCompanyIdAndCode(1L, "4100")).thenReturn(Optional.of(incomeAcc));
+        when(itemRepository.findByCompanyIdAndId(1L, 30L)).thenReturn(Optional.of(item));
+        when(invoiceService.createInvoice(any(InvoiceRequest.class))).thenReturn(invDto);
+
+        LocalDate chosenDate = LocalDate.of(2026, 9, 15);
+        service.convertToInvoice(77L, chosenDate);
+
+        ArgumentCaptor<InvoiceRequest> captor = ArgumentCaptor.forClass(InvoiceRequest.class);
+        verify(invoiceService).createInvoice(captor.capture());
+        assertEquals(chosenDate, captor.getValue().invoiceDate());
     }
 }
 

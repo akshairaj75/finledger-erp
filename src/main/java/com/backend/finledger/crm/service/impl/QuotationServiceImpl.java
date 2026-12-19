@@ -375,6 +375,12 @@ public class QuotationServiceImpl implements QuotationService {
     @Override
     @PreAuthorize("hasAuthority('QUOTATION_CONVERT')")
     public ConvertToInvoiceResponse convertToInvoice(Long id) {
+        return convertToInvoice(id, null);
+    }
+
+    @Override
+    @PreAuthorize("hasAuthority('QUOTATION_CONVERT')")
+    public ConvertToInvoiceResponse convertToInvoice(Long id, LocalDate invoiceDate) {
         Long companyId = CurrentUser.getCompanyId();
         Quotation quotation = quotationRepository.findByCompanyIdAndId(companyId, id)
                 .orElseThrow(() -> new BusinessException("QUOTATION_NOT_FOUND", "Quotation not found with id: " + id));
@@ -439,10 +445,11 @@ public class QuotationServiceImpl implements QuotationService {
             ));
         }
 
+        LocalDate effectiveInvoiceDate = invoiceDate != null ? invoiceDate : LocalDate.now();
         InvoiceRequest invoiceRequest = new InvoiceRequest(
                 InvoiceDocType.INVOICE,
                 quotation.getCustomerId(),
-                LocalDate.now(),
+                effectiveInvoiceDate,
                 null,
                 quotation.getCurrencyCode(),
                 null,

@@ -195,6 +195,10 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
             throw new BusinessException("DELIVERY_NOTE_NOT_EDITABLE", "Only DRAFT delivery notes can be edited");
         }
 
+        if (dn.getQuotationId() != null) {
+            validateRequestLinesAgainstQuotation(companyId, dn.getQuotationId(), request.lines());
+        }
+
         dn.setDeliveryDate(request.deliveryDate());
         dn.setWarehouseId(request.warehouseId());
         dn.setDriverName(request.driverName());
@@ -240,12 +244,13 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
 
         Map<Long, QuotationLine> qlById = Map.of();
         if (dn.getQuotationId() != null) {
-            Quotation q = quotationRepository.findByCompanyIdAndId(companyId, dn.getQuotationId()).orElse(null);
-            if (q != null) {
-                qlById = q.getLines().stream()
-                        .filter(ql -> ql.getId() != null)
-                        .collect(Collectors.toMap(QuotationLine::getId, Function.identity(), (a, b) -> a));
-            }
+            Quotation q = quotationRepository.findByCompanyIdAndId(companyId, dn.getQuotationId())
+                    .orElseThrow(() -> new BusinessException("QUOTATION_NOT_FOUND",
+                            "Quotation not found with id: " + dn.getQuotationId()));
+            qlById = q.getLines().stream()
+                    .filter(ql -> ql.getId() != null)
+                    .collect(Collectors.toMap(QuotationLine::getId, Function.identity(), (a, b) -> a));
+            validateDeliveryLinesAgainstQuotation(dn.getLines(), qlById);
         }
 
         List<JournalLineRequest> journalLines = new ArrayList<>();
@@ -340,8 +345,75 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
         return mapToDto(saved);
     }
 
+    private void validateRequestLinesAgainstQuotation(
+            Long companyId,
+            Long quotationId,
+            List<DeliveryNoteLineRequest> lines) {
+        Quotation q = quotationRepository.findByCompanyIdAndId(companyId, quotationId)
+                .orElseThrow(() -> new BusinessException("QUOTATION_NOT_FOUND",
+                        "Quotation not found with id: " + quotationId));
+        Map<Long, QuotationLine> qlById = q.getLines().stream()
+                .filter(ql -> ql.getId() != null)
+                .collect(Collectors.toMap(QuotationLine::getId, Function.identity(), (a, b) -> a));
+        java.util.Set<Long> seen = new java.util.HashSet<>();
+        if (lines == null || lines.isEmpty()) {
+            throw new BusinessException("DELIVERY_NOTE_INVALID_QUANTITY",
+                    "Delivery note must contain at least one line.");
+        }
+        for (DeliveryNoteLineRequest line : lines) {
+            validateSingleLineAgainstQuotation(line.quotationLineId(), line.itemId(), line.quantity(), qlById, seen);
+        }
+    }
+
+    private void validateDeliveryLinesAgainstQuotation(
+            List<DeliveryNoteLine> lines,
+            Map<Long, QuotationLine> qlById) {
+        java.util.Set<Long> seen = new java.util.HashSet<>();
+        if (lines == null || lines.isEmpty()) {
+            throw new BusinessException("DELIVERY_NOTE_INVALID_QUANTITY",
+                    "Delivery note must contain at least one line.");
+        }
+        for (DeliveryNoteLine line : lines) {
+            validateSingleLineAgainstQuotation(line.getQuotationLineId(), line.getItemId(), line.getQuantity(), qlById, seen);
+        }
+    }
+
+    private void validateSingleLineAgainstQuotation(
+            Long quotationLineId,
+            Long itemId,
+            BigDecimal quantity,
+            Map<Long, QuotationLine> qlById,
+            java.util.Set<Long> seen) {
+        if (quotationLineId == null || !qlById.containsKey(quotationLineId)) {
+            throw new BusinessException("DELIVERY_NOTE_LINE_NOT_IN_QUOTATION",
+                    "Every delivery note line must reference a valid line on the linked quotation.");
+        }
+        if (!seen.add(quotationLineId)) {
+            throw new BusinessException("DELIVERY_NOTE_DUPLICATE_LINE",
+                    "Duplicate quotation line on delivery note is not allowed.");
+        }
+        QuotationLine ql = qlById.get(quotationLineId);
+        if (!java.util.Objects.equals(itemId, ql.getItemId())) {
+            throw new BusinessException("DELIVERY_NOTE_LINE_NOT_IN_QUOTATION",
+                    "Delivery note line item does not match the linked quotation line.");
+        }
+        if (quantity == null || quantity.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException("DELIVERY_NOTE_INVALID_QUANTITY",
+                    "Delivery note line quantity must be greater than zero.");
+        }
+        if (ql.getQuantity() != null && quantity.compareTo(ql.getQuantity()) > 0) {
+            throw new BusinessException("DELIVERY_NOTE_QTY_EXCEEDS_QUOTATION",
+                    "Delivery note quantity (" + quantity + ") cannot exceed quoted quantity (" + ql.getQuantity() + ").");
+        }
+    }
+
     @Override
     public ConvertToInvoiceResponse convertToInvoice(Long id) {
+        return convertToInvoice(id, null);
+    }
+
+    @Override
+    public ConvertToInvoiceResponse convertToInvoice(Long id, LocalDate invoiceDate) {
         Long companyId = CurrentUser.getCompanyId();
         DeliveryNote dn = deliveryNoteRepository.findByCompanyIdAndId(companyId, id)
                 .orElseThrow(() -> new BusinessException("DELIVERY_NOTE_NOT_FOUND", "Delivery note not found with id: " + id));
@@ -402,10 +474,11 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
             ));
         }
 
+        LocalDate effectiveInvoiceDate = invoiceDate != null ? invoiceDate : LocalDate.now();
         InvoiceRequest invoiceRequest = new InvoiceRequest(
                 InvoiceDocType.INVOICE,
                 dn.getCustomerId(),
-                LocalDate.now(),
+                effectiveInvoiceDate,
                 null,
                 quotation != null ? quotation.getCurrencyCode() : null,
                 null,
@@ -560,9 +633,16 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
         Invoice inv = dn.getInvoiceId() != null
                 ? invoiceRepository.findByCompanyIdAndId(dn.getCompanyId(), dn.getInvoiceId()).orElse(null) : null;
 
+        Map<Long, BigDecimal> quotedQtyByLineId = quote != null
+                ? quote.getLines().stream()
+                        .filter(ql -> ql.getId() != null)
+                        .collect(Collectors.toMap(QuotationLine::getId, QuotationLine::getQuantity, (a, b) -> a))
+                : Map.of();
+
         List<DeliveryNoteLineDto> lineDtos = dn.getLines().stream().map(l -> {
             Item item = l.getItemId() != null
                     ? itemRepository.findByCompanyIdAndId(dn.getCompanyId(), l.getItemId()).orElse(null) : null;
+            BigDecimal quotedQty = l.getQuotationLineId() != null ? quotedQtyByLineId.get(l.getQuotationLineId()) : null;
             return new DeliveryNoteLineDto(
                     l.getId(),
                     l.getLineNo(),
@@ -573,7 +653,8 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
                     l.getDescription(),
                     l.getQuantity(),
                     l.getUnitCost(),
-                    l.getWarehouseId()
+                    l.getWarehouseId(),
+                    quotedQty
             );
         }).toList();
 

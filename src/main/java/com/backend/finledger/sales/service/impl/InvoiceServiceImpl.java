@@ -37,6 +37,8 @@ import com.backend.finledger.banking.entity.BankAccount;
 import com.backend.finledger.banking.repository.BankAccountRepository;
 import com.backend.finledger.sales.dto.*;
 import com.backend.finledger.sales.entity.CreditNoteApplication;
+import com.backend.finledger.sales.entity.DeliveryNote;
+import com.backend.finledger.sales.entity.DeliveryNoteLine;
 import com.backend.finledger.sales.entity.DeliveryNoteStatus;
 import com.backend.finledger.sales.repository.DeliveryNoteRepository;
 import com.backend.finledger.sales.entity.CreditNoteRefund;
@@ -236,6 +238,11 @@ public class InvoiceServiceImpl implements InvoiceService {
         invoice.setDeliveryNoteId(request.deliveryNoteId());
         invoice.setSalespersonUserId(request.salespersonUserId());
 
+        DeliveryNote claimedDeliveryNote = null;
+        if (request.deliveryNoteId() != null) {
+            claimedDeliveryNote = validateDeliveryNoteForInvoice(companyId, invoice, request, customer.getId());
+        }
+
         Map<Long, BigDecimal> originalUnitCosts = Map.of();
         if (invoice.getDocType() == InvoiceDocType.CREDIT_NOTE && request.originalInvoiceId() != null) {
             originalUnitCosts = validateAndBindOriginalInvoice(companyId, invoice, request, null);
@@ -245,6 +252,9 @@ public class InvoiceServiceImpl implements InvoiceService {
         populateAndCalculateLines(invoice, request.lines(), companyId, originalUnitCosts);
 
         Invoice saved = invoiceRepository.save(invoice);
+        if (claimedDeliveryNote != null) {
+            claimDeliveryNoteForInvoice(companyId, claimedDeliveryNote, saved.getId());
+        }
         if (Boolean.TRUE.equals(request.send())) {
             if (!CurrentUser.hasAuthority("INVOICE_SEND")) {
                 throw new ForbiddenException("INVOICE_SEND_FORBIDDEN", "You do not have permission to send invoices.");
@@ -267,7 +277,19 @@ public class InvoiceServiceImpl implements InvoiceService {
             throw new BusinessException("INVOICE_NOT_EDITABLE", "Only draft invoices can be edited. Current status: " + invoice.getStatus());
         }
 
+        if (invoice.getDeliveryNoteId() == null && request.deliveryNoteId() != null) {
+            throw new BusinessException("DELIVERY_NOTE_LINK_NOT_ALLOWED",
+                    "Cannot link a Delivery Note to an existing invoice. Create the invoice from the Delivery Note instead.");
+        }
         if (invoice.getDeliveryNoteId() != null) {
+            if (request.deliveryNoteId() != null && !java.util.Objects.equals(invoice.getDeliveryNoteId(), request.deliveryNoteId())) {
+                throw new BusinessException("DELIVERY_NOTE_INVOICE_LOCKED",
+                        "Cannot change the Delivery Note linked to an invoice.");
+            }
+            if (!java.util.Objects.equals(invoice.getCustomerId(), request.customerId())) {
+                throw new BusinessException("DELIVERY_NOTE_INVOICE_LOCKED",
+                        "Cannot change the customer on an invoice linked to a Delivery Note.");
+            }
             List<InvoiceLine> existingLines = invoice.getLines();
             if (request.lines() == null || request.lines().size() != existingLines.size()) {
                 throw new BusinessException("DELIVERY_NOTE_INVOICE_LOCKED",
@@ -310,7 +332,9 @@ public class InvoiceServiceImpl implements InvoiceService {
         }
         invoice.setNotes(request.notes());
         invoice.setQuotationId(request.quotationId());
-        invoice.setDeliveryNoteId(request.deliveryNoteId());
+        if (invoice.getDeliveryNoteId() == null) {
+            invoice.setDeliveryNoteId(null);
+        }
         invoice.setSalespersonUserId(request.salespersonUserId());
         if (request.returnReason() != null) {
             invoice.setReturnReason(request.returnReason());
@@ -802,6 +826,85 @@ public class InvoiceServiceImpl implements InvoiceService {
         Invoice saved = invoiceRepository.save(invoice);
         Customer customer = customerRepository.findByCompanyIdAndId(companyId, invoice.getCustomerId()).orElse(null);
         return mapToDtoWithCustomer(saved, customer);
+    }
+
+    private DeliveryNote validateDeliveryNoteForInvoice(
+            Long companyId,
+            Invoice invoice,
+            InvoiceRequest request,
+            Long customerId) {
+        if (invoice.getDocType() != InvoiceDocType.INVOICE) {
+            throw new BusinessException("DELIVERY_NOTE_INVALID_DOC_TYPE",
+                    "Only sales invoices can be linked to a Delivery Note.");
+        }
+        if (deliveryNoteRepository == null) {
+            throw new IllegalStateException("DeliveryNoteRepository is not configured");
+        }
+        DeliveryNote dn = deliveryNoteRepository.findByCompanyIdAndIdForUpdate(companyId, request.deliveryNoteId())
+                .orElseThrow(() -> new BusinessException("DELIVERY_NOTE_NOT_FOUND",
+                        "Delivery note not found with id: " + request.deliveryNoteId()));
+        if (dn.getInvoiceId() != null || dn.getStatus() == DeliveryNoteStatus.INVOICED) {
+            throw new BusinessException("DELIVERY_NOTE_ALREADY_INVOICED",
+                    "Delivery note " + dn.getDeliveryNo() + " has already been invoiced.");
+        }
+        if (dn.getStatus() != DeliveryNoteStatus.DISPATCHED) {
+            throw new BusinessException("DELIVERY_NOTE_NOT_DISPATCHED",
+                    "Delivery note " + dn.getDeliveryNo() + " must be DISPATCHED before invoicing. Current status: " + dn.getStatus());
+        }
+        if (!java.util.Objects.equals(dn.getCustomerId(), customerId)) {
+            throw new BusinessException("DELIVERY_NOTE_CUSTOMER_MISMATCH",
+                    "Invoice customer does not match Delivery Note customer.");
+        }
+        if (dn.getQuotationId() != null) {
+            if (request.quotationId() != null && !java.util.Objects.equals(request.quotationId(), dn.getQuotationId())) {
+                throw new BusinessException("DELIVERY_NOTE_QUOTATION_MISMATCH",
+                        "Invoice quotation does not match Delivery Note quotation.");
+            }
+            if (invoice.getQuotationId() == null) {
+                invoice.setQuotationId(dn.getQuotationId());
+            }
+        }
+        List<DeliveryNoteLine> dnLines = dn.getLines();
+        List<InvoiceLineRequest> reqLines = request.lines();
+        if (dnLines == null || reqLines == null || dnLines.size() != reqLines.size()) {
+            throw new BusinessException("DELIVERY_NOTE_LINES_MISMATCH",
+                    "Invoice lines must match Delivery Note lines.");
+        }
+        for (int i = 0; i < dnLines.size(); i++) {
+            DeliveryNoteLine dnLine = dnLines.get(i);
+            InvoiceLineRequest reqLine = reqLines.get(i);
+            if (!java.util.Objects.equals(dnLine.getItemId(), reqLine.itemId())
+                    || reqLine.quantity() == null
+                    || dnLine.getQuantity() == null
+                    || dnLine.getQuantity().compareTo(reqLine.quantity()) != 0) {
+                throw new BusinessException("DELIVERY_NOTE_LINES_MISMATCH",
+                        "Invoice line items and quantities must match Delivery Note lines.");
+            }
+        }
+        return dn;
+    }
+
+    private void claimDeliveryNoteForInvoice(Long companyId, DeliveryNote dn, Long invoiceId) {
+        int claimed = deliveryNoteRepository.claimForInvoice(
+                companyId,
+                dn.getId(),
+                invoiceId,
+                DeliveryNoteStatus.DISPATCHED,
+                DeliveryNoteStatus.INVOICED);
+        if (claimed == 0) {
+            throw new BusinessException("DELIVERY_NOTE_ALREADY_INVOICED",
+                    "Delivery note " + dn.getDeliveryNo() + " has already been invoiced.");
+        }
+        dn.setStatus(DeliveryNoteStatus.INVOICED);
+        dn.setInvoiceId(invoiceId);
+        if (dn.getQuotationId() != null && quotationRepository != null) {
+            quotationRepository.findByCompanyIdAndId(companyId, dn.getQuotationId())
+                    .ifPresent(q -> {
+                        q.setStatus(QuotationStatus.INVOICED);
+                        q.setInvoiceId(invoiceId);
+                        quotationRepository.save(q);
+                    });
+        }
     }
 
     private void unlinkDeliveryNoteOnVoid(Long companyId, Invoice invoice) {
