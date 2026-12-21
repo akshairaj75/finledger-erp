@@ -326,7 +326,8 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
                     dn.getId(),
                     line.getId(),
                     null,
-                    reservedToConsume
+                    reservedToConsume,
+                    dn.getDeliveryDate()
             );
 
             if (createBackorder && dn.getQuotationId() != null && remainingAfter.compareTo(BigDecimal.ZERO) > 0) {
@@ -641,7 +642,7 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
                         BigDecimal cost = line.getUnitCost() != null ? line.getUnitCost() : BigDecimal.ZERO;
                         stockService.receiveStock(
                                 companyId, item.getId(), whId, line.getQuantity(), cost,
-                                MovementType.SALE_RETURN, StockSourceType.DELIVERY_NOTE, dn.getId(), line.getId(), null);
+                                MovementType.SALE_RETURN, StockSourceType.DELIVERY_NOTE, dn.getId(), line.getId(), null, dn.getDeliveryDate());
                     }
                 }
             }

@@ -494,7 +494,7 @@ class Batch1UnitTest {
         verify(stockService).receiveStock(
                 eq(1L), eq(7L), eq(3L), eq(new BigDecimal("10")),
                 eq(new BigDecimal("367.2500")),
-                eq(MovementType.PURCHASE), eq(StockSourceType.BILL), eq(10L), eq(101L), isNull());
+                eq(MovementType.PURCHASE), eq(StockSourceType.BILL), eq(10L), eq(101L), isNull(), eq(LocalDate.of(2026, 5, 1)));
 
         // Foreign currency Invoice COGS scaling
         InvoiceServiceImpl invoiceService = new InvoiceServiceImpl(
@@ -539,7 +539,7 @@ class Batch1UnitTest {
         when(invoiceRepository.findByCompanyIdAndId(1L, 20L)).thenReturn(Optional.of(inv));
         when(customerRepository.findByCompanyIdAndId(1L, 2L)).thenReturn(Optional.of(c));
         when(stockService.issueStock(eq(1L), eq(7L), eq(3L), eq(new BigDecimal("10")),
-                eq(MovementType.SALE), eq(StockSourceType.INVOICE), eq(20L), eq(201L), isNull())).thenReturn(sm);
+                eq(MovementType.SALE), eq(StockSourceType.INVOICE), eq(20L), eq(201L), isNull(), any(), any())).thenReturn(sm);
         when(invoiceRepository.save(any(Invoice.class))).thenAnswer(i -> i.getArgument(0));
         when(salesMapper.toInvoiceDto(any())).thenAnswer(i -> {
             Invoice iv = i.getArgument(0);

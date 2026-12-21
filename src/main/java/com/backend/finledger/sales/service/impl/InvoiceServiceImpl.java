@@ -489,7 +489,8 @@ public class InvoiceServiceImpl implements InvoiceService {
                                     invoice.getId(),
                                     line.getId(),
                                     null,
-                                    reservedToConsume
+                                    reservedToConsume,
+                                    invoice.getInvoiceDate()
                             );
 
                             line.setUnitCost(sm.getUnitCost());
@@ -603,7 +604,8 @@ public class InvoiceServiceImpl implements InvoiceService {
                                     StockSourceType.INVOICE,
                                     invoice.getId(),
                                     line.getId(),
-                                    null
+                                    null,
+                                    invoice.getInvoiceDate()
                             );
 
                             line.setUnitCost(returnUnitCost);
@@ -789,7 +791,8 @@ public class InvoiceServiceImpl implements InvoiceService {
                                     StockSourceType.INVOICE,
                                     invoice.getId(),
                                     line.getId(),
-                                    null
+                                    null,
+                                    invoice.getInvoiceDate()
                             );
                         }
                     });
@@ -811,7 +814,9 @@ public class InvoiceServiceImpl implements InvoiceService {
                                     StockSourceType.INVOICE,
                                     invoice.getId(),
                                     line.getId(),
-                                    null
+                                    null,
+                                    BigDecimal.ZERO,
+                                    invoice.getInvoiceDate()
                             );
                         }
                     });

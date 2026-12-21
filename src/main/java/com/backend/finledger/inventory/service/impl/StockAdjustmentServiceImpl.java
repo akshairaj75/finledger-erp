@@ -210,7 +210,8 @@ public class StockAdjustmentServiceImpl implements StockAdjustmentService {
                         StockSourceType.ADJUSTMENT,
                         adj.getId(),
                         line.getId(),
-                        null
+                        null,
+                        adj.getAdjustmentDate()
                 );
 
                 if (impactAbs.compareTo(BigDecimal.ZERO) > 0) {
@@ -245,7 +246,9 @@ public class StockAdjustmentServiceImpl implements StockAdjustmentService {
                         StockSourceType.ADJUSTMENT,
                         adj.getId(),
                         line.getId(),
-                        null
+                        null,
+                        java.math.BigDecimal.ZERO,
+                        adj.getAdjustmentDate()
                 );
 
                 if (impactAbs.compareTo(BigDecimal.ZERO) > 0) {
@@ -325,7 +328,9 @@ public class StockAdjustmentServiceImpl implements StockAdjustmentService {
                         StockSourceType.ADJUSTMENT,
                         adj.getId(),
                         line.getId(),
-                        null
+                        null,
+                        java.math.BigDecimal.ZERO,
+                        adj.getAdjustmentDate()
                 );
             } else if (diff.compareTo(BigDecimal.ZERO) < 0) {
                 // Was shortage: receive back
@@ -339,7 +344,8 @@ public class StockAdjustmentServiceImpl implements StockAdjustmentService {
                         StockSourceType.ADJUSTMENT,
                         adj.getId(),
                         line.getId(),
-                        null
+                        null,
+                        adj.getAdjustmentDate()
                 );
             }
         }

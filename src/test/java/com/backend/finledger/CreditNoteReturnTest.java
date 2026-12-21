@@ -279,7 +279,7 @@ class CreditNoteReturnTest {
         when(itemRepository.findByCompanyIdAndId(companyId, 50L)).thenReturn(Optional.of(item));
         when(stockService.receiveStock(eq(companyId), eq(50L), eq(7L), eq(new BigDecimal("3")),
                 eq(new BigDecimal("45.00")), eq(MovementType.SALE_RETURN), eq(StockSourceType.INVOICE),
-                eq(3000L), eq(4000L), isNull())).thenReturn(new StockMovement());
+                eq(3000L), eq(4000L), isNull(), any())).thenReturn(new StockMovement());
         JournalEntryDto jeDto = mock(JournalEntryDto.class);
         when(jeDto.id()).thenReturn(999L);
         when(postingService.postDocument(any())).thenReturn(jeDto);
@@ -290,8 +290,8 @@ class CreditNoteReturnTest {
         invoiceService.sendInvoice(3000L);
 
         verify(stockService, times(1)).receiveStock(
-                companyId, 50L, 7L, new BigDecimal("3"), new BigDecimal("45.00"),
-                MovementType.SALE_RETURN, StockSourceType.INVOICE, 3000L, 4000L, null);
+                eq(companyId), eq(50L), eq(7L), eq(new BigDecimal("3")), eq(new BigDecimal("45.00")),
+                eq(MovementType.SALE_RETURN), eq(StockSourceType.INVOICE), eq(3000L), eq(4000L), isNull(), any());
 
         ArgumentCaptor<SourceDocumentPostingRequest> captor = ArgumentCaptor.forClass(SourceDocumentPostingRequest.class);
         verify(postingService).postDocument(captor.capture());

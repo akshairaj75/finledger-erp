@@ -233,7 +233,7 @@ class DebitNoteReturnTest {
         when(itemRepository.findByCompanyIdAndId(companyId, 50L)).thenReturn(Optional.of(item));
         when(stockService.issueStock(eq(companyId), eq(50L), eq(7L), eq(new BigDecimal("3")),
                 eq(MovementType.PURCHASE_RETURN), eq(StockSourceType.BILL),
-                eq(3000L), eq(4000L), isNull())).thenReturn(new StockMovement());
+                eq(3000L), eq(4000L), isNull(), any(), any())).thenReturn(new StockMovement());
         JournalEntryDto jeDto = mock(JournalEntryDto.class);
         when(jeDto.id()).thenReturn(999L);
         when(postingService.postDocument(any())).thenReturn(jeDto);
@@ -243,8 +243,8 @@ class DebitNoteReturnTest {
         billService.approveBill(3000L);
 
         verify(stockService, times(1)).issueStock(
-                companyId, 50L, 7L, new BigDecimal("3"),
-                MovementType.PURCHASE_RETURN, StockSourceType.BILL, 3000L, 4000L, null);
+                eq(companyId), eq(50L), eq(7L), eq(new BigDecimal("3")),
+                eq(MovementType.PURCHASE_RETURN), eq(StockSourceType.BILL), eq(3000L), eq(4000L), isNull(), any(), any());
 
         ArgumentCaptor<SourceDocumentPostingRequest> captor = ArgumentCaptor.forClass(SourceDocumentPostingRequest.class);
         verify(postingService).postDocument(captor.capture());

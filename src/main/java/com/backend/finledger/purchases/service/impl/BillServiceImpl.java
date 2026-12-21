@@ -373,7 +373,8 @@ public class BillServiceImpl implements BillService {
                                     StockSourceType.BILL,
                                     bill.getId(),
                                     line.getId(),
-                                    null
+                                    null,
+                                    bill.getBillDate()
                             );
                         }
                     });
@@ -456,7 +457,9 @@ public class BillServiceImpl implements BillService {
                                     StockSourceType.BILL,
                                     bill.getId(),
                                     line.getId(),
-                                    null
+                                    null,
+                                    BigDecimal.ZERO,
+                                    bill.getBillDate()
                             );
                         }
                     });
@@ -525,7 +528,9 @@ public class BillServiceImpl implements BillService {
                                         StockSourceType.BILL,
                                         bill.getId(),
                                         line.getId(),
-                                        null
+                                        null,
+                                        BigDecimal.ZERO,
+                                        bill.getBillDate()
                                 );
                             }
                         });
@@ -551,7 +556,8 @@ public class BillServiceImpl implements BillService {
                                         StockSourceType.BILL,
                                         bill.getId(),
                                         line.getId(),
-                                        null
+                                        null,
+                                        bill.getBillDate()
                                 );
                             }
                         });

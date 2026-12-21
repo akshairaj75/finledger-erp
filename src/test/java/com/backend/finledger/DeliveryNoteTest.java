@@ -194,7 +194,7 @@ class DeliveryNoteTest {
         when(companyRepository.findById(1L)).thenReturn(Optional.of(company));
         when(itemRepository.findByCompanyIdAndId(1L, 30L)).thenReturn(Optional.of(item));
         when(stockService.issueStock(eq(1L), eq(30L), eq(5L), eq(new BigDecimal("3")),
-                eq(MovementType.SALE), eq(StockSourceType.DELIVERY_NOTE), eq(77L), eq(201L), any(), eq(new BigDecimal("3"))))
+                eq(MovementType.SALE), eq(StockSourceType.DELIVERY_NOTE), eq(77L), eq(201L), any(), eq(new BigDecimal("3")), any()))
                 .thenReturn(sm);
         when(postingService.postDocument(any(SourceDocumentPostingRequest.class))).thenReturn(je);
         when(deliveryNoteRepository.save(any(DeliveryNote.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -320,7 +320,7 @@ class DeliveryNoteTest {
         when(quotationRepository.findByCompanyIdAndId(1L, 10L)).thenReturn(Optional.of(q));
         when(itemRepository.findByCompanyIdAndId(1L, 30L)).thenReturn(Optional.of(item));
         when(stockService.issueStock(eq(1L), eq(30L), eq(6L), eq(new BigDecimal("3")),
-                eq(MovementType.SALE), eq(StockSourceType.DELIVERY_NOTE), eq(77L), eq(201L), any(), eq(BigDecimal.ZERO)))
+                eq(MovementType.SALE), eq(StockSourceType.DELIVERY_NOTE), eq(77L), eq(201L), any(), eq(BigDecimal.ZERO), any()))
                 .thenReturn(sm);
         when(stockBalanceRepository.findByItemIdAndWarehouseIdWithLock(30L, 5L)).thenReturn(Optional.of(defaultBalance));
         when(deliveryNoteRepository.save(any(DeliveryNote.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -391,7 +391,7 @@ class DeliveryNoteTest {
         when(quotationRepository.findByCompanyIdAndId(1L, 10L)).thenReturn(Optional.of(q));
         when(itemRepository.findByCompanyIdAndId(1L, 30L)).thenReturn(Optional.of(item));
         when(stockService.issueStock(eq(1L), eq(30L), eq(5L), eq(new BigDecimal("3")),
-                eq(MovementType.SALE), eq(StockSourceType.DELIVERY_NOTE), eq(77L), eq(201L), any(), eq(new BigDecimal("3"))))
+                eq(MovementType.SALE), eq(StockSourceType.DELIVERY_NOTE), eq(77L), eq(201L), any(), eq(new BigDecimal("3")), any()))
                 .thenReturn(sm);
         when(stockBalanceRepository.findByItemIdAndWarehouseIdWithLock(30L, 5L)).thenReturn(Optional.of(defaultBalance));
         when(deliveryNoteRepository.save(any(DeliveryNote.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -636,7 +636,7 @@ class DeliveryNoteTest {
         when(quotationRepository.findByCompanyIdAndId(1L, 10L)).thenReturn(Optional.of(q));
         when(itemRepository.findByCompanyIdAndId(1L, 30L)).thenReturn(Optional.of(item));
         when(stockService.issueStock(eq(1L), eq(30L), eq(5L), eq(new BigDecimal("3")),
-                eq(MovementType.SALE), eq(StockSourceType.DELIVERY_NOTE), eq(77L), eq(201L), any(), eq(new BigDecimal("3"))))
+                eq(MovementType.SALE), eq(StockSourceType.DELIVERY_NOTE), eq(77L), eq(201L), any(), eq(new BigDecimal("3")), any()))
                 .thenReturn(sm);
         when(numberSeriesService.generateNextNumber(1L, DocType.DELIVERY_NOTE)).thenReturn("DLV-0002");
         when(deliveryNoteRepository.save(any(DeliveryNote.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -793,7 +793,7 @@ class DeliveryNoteTest {
         when(accountRepository.findByCompanyIdAndCode(1L, "5100")).thenReturn(Optional.of(cogsAcc));
         when(accountRepository.findByCompanyIdAndCode(1L, "1300")).thenReturn(Optional.of(invAcc));
         when(stockService.issueStock(eq(1L), eq(30L), eq(5L), eq(new BigDecimal("2")),
-                eq(MovementType.SALE), eq(StockSourceType.DELIVERY_NOTE), eq(77L), eq(201L), any(), eq(new BigDecimal("2"))))
+                eq(MovementType.SALE), eq(StockSourceType.DELIVERY_NOTE), eq(77L), eq(201L), any(), eq(new BigDecimal("2")), any()))
                 .thenReturn(sm);
         when(postingService.postDocument(any(SourceDocumentPostingRequest.class))).thenReturn(je);
         when(deliveryNoteRepository.save(any(DeliveryNote.class))).thenAnswer(inv -> inv.getArgument(0));

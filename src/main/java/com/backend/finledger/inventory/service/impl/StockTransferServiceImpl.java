@@ -132,7 +132,9 @@ public class StockTransferServiceImpl implements StockTransferService {
                     StockSourceType.TRANSFER,
                     trf.getId(),
                     line.getId(),
-                    null
+                    null,
+                    java.math.BigDecimal.ZERO,
+                    trf.getTransferDate()
             );
             BigDecimal issuedCost = (issued != null && issued.getUnitCost() != null)
                     ? issued.getUnitCost()
@@ -167,7 +169,8 @@ public class StockTransferServiceImpl implements StockTransferService {
                     StockSourceType.TRANSFER,
                     trf.getId(),
                     line.getId(),
-                    null
+                    null,
+                    trf.getTransferDate()
             );
         }
 
@@ -199,7 +202,8 @@ public class StockTransferServiceImpl implements StockTransferService {
                         StockSourceType.TRANSFER,
                         trf.getId(),
                         line.getId(),
-                        null
+                        null,
+                        trf.getTransferDate()
                 );
             }
         } else if (trf.getStatus() == TransferStatus.RECEIVED) {
@@ -214,7 +218,9 @@ public class StockTransferServiceImpl implements StockTransferService {
                         StockSourceType.TRANSFER,
                         trf.getId(),
                         line.getId(),
-                        null
+                        null,
+                        java.math.BigDecimal.ZERO,
+                        trf.getTransferDate()
                 );
                 stockService.receiveStock(
                         companyId,
@@ -226,7 +232,8 @@ public class StockTransferServiceImpl implements StockTransferService {
                         StockSourceType.TRANSFER,
                         trf.getId(),
                         line.getId(),
-                        null
+                        null,
+                        trf.getTransferDate()
                 );
             }
         }

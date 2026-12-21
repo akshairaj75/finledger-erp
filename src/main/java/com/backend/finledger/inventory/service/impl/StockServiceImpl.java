@@ -72,6 +72,23 @@ public class StockServiceImpl implements StockService {
             Long sourceId,
             Long sourceLineId,
             Long journalEntryId) {
+        return receiveStock(companyId, itemId, warehouseId, quantity, unitCost,
+                movementType, sourceType, sourceId, sourceLineId, journalEntryId, null);
+    }
+
+    @Override
+    public StockMovement receiveStock(
+            Long companyId,
+            Long itemId,
+            Long warehouseId,
+            BigDecimal quantity,
+            BigDecimal unitCost,
+            MovementType movementType,
+            StockSourceType sourceType,
+            Long sourceId,
+            Long sourceLineId,
+            Long journalEntryId,
+            LocalDate movementDate) {
 
         if (quantity == null || quantity.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException("INVALID_QUANTITY", "Received quantity must be greater than zero");
@@ -105,7 +122,7 @@ public class StockServiceImpl implements StockService {
         movement.setCompanyId(companyId);
         movement.setItemId(itemId);
         movement.setWarehouseId(warehouseId);
-        movement.setMovementDate(LocalDate.now());
+        movement.setMovementDate(movementDate != null ? movementDate : LocalDate.now());
         movement.setMovementType(movementType);
         movement.setQuantity(quantity);
         movement.setUnitCost(safeUnitCost);
@@ -150,6 +167,23 @@ public class StockServiceImpl implements StockService {
             Long sourceLineId,
             Long journalEntryId,
             BigDecimal reservedToConsume) {
+        return issueStock(companyId, itemId, warehouseId, quantity, movementType,
+                sourceType, sourceId, sourceLineId, journalEntryId, reservedToConsume, null);
+    }
+
+    @Override
+    public StockMovement issueStock(
+            Long companyId,
+            Long itemId,
+            Long warehouseId,
+            BigDecimal quantity,
+            MovementType movementType,
+            StockSourceType sourceType,
+            Long sourceId,
+            Long sourceLineId,
+            Long journalEntryId,
+            BigDecimal reservedToConsume,
+            LocalDate movementDate) {
 
         if (quantity == null || quantity.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException("INVALID_QUANTITY", "Issued quantity must be greater than zero");
@@ -225,7 +259,7 @@ public class StockServiceImpl implements StockService {
         movement.setCompanyId(companyId);
         movement.setItemId(itemId);
         movement.setWarehouseId(warehouseId);
-        movement.setMovementDate(LocalDate.now());
+        movement.setMovementDate(movementDate != null ? movementDate : LocalDate.now());
         movement.setMovementType(movementType);
         movement.setQuantity(quantity.negate());
         movement.setUnitCost(unitCost);
