@@ -9,6 +9,7 @@ import com.lowagie.text.Phrase;
 import com.lowagie.text.Rectangle;
 import com.lowagie.text.pdf.PdfPCell;
 import com.lowagie.text.pdf.PdfPTable;
+import com.lowagie.text.pdf.PdfWriter;
 
 import java.util.List;
 
@@ -20,6 +21,368 @@ public final class PdfBillingHelper {
     private PdfBillingHelper() {}
 
     public record TotalsRow(String label, String value, boolean emphasized, boolean dividerAbove) {}
+
+    public record BilingualTotalsRow(String enLabel, String arLabel, String value, boolean emphasized, boolean dividerAbove) {}
+
+    public record BilingualMetaRow(String enLabel, String arLabel, String value) {}
+
+    /**
+     * Wraps Arabic text in a single-cell RTL PdfPTable so OpenPDF's BidiLine + ArabicLigaturizer shape glyphs properly.
+     */
+    public static PdfPTable rtlBlock(String text, Font font, int alignment) {
+        PdfPTable t = new PdfPTable(1);
+        t.setWidthPercentage(100);
+        PdfPCell c = new PdfPCell(new Phrase(text != null ? text : "", font));
+        c.setRunDirection(PdfWriter.RUN_DIRECTION_RTL);
+        c.setHorizontalAlignment(alignment);
+        c.setBorder(Rectangle.NO_BORDER);
+        c.setPadding(0f);
+        t.addCell(c);
+        return t;
+    }
+
+    public static void addBilingualTwoColumnMetaCards(
+            Document document,
+            String leftEnTitle,
+            String leftArTitle,
+            List<BilingualMetaRow> leftRows,
+            String rightEnTitle,
+            String rightArTitle,
+            List<BilingualMetaRow> rightRows
+    ) throws DocumentException {
+        PdfPTable outer = new PdfPTable(2);
+        outer.setWidthPercentage(100);
+        outer.setWidths(new float[]{50f, 50f});
+        outer.setSpacingAfter(14f);
+
+        outer.addCell(buildBilingualMetaCardCell(leftEnTitle, leftArTitle, leftRows, 0f, 6f));
+        outer.addCell(buildBilingualMetaCardCell(rightEnTitle, rightArTitle, rightRows, 6f, 0f));
+
+        document.add(outer);
+    }
+
+    /**
+     * Renders the ZATCA-style 3-part document title bar: English Title (left) | Document No (center) | Arabic Title (right, RTL).
+     */
+    public static void addBilingualTitleBanner(
+            Document document,
+            String enTitle,
+            String docNumber,
+            String arTitle
+    ) throws DocumentException {
+        PdfPTable banner = new PdfPTable(3);
+        banner.setWidthPercentage(100);
+        banner.setWidths(new float[]{34f, 32f, 34f});
+        banner.setSpacingBefore(8f);
+        banner.setSpacingAfter(8f);
+
+        PdfPCell left = new PdfPCell(new Phrase(enTitle != null ? enTitle : "", FinLedgerPdfTheme.FONT_DOC_TITLE));
+        left.setBorder(Rectangle.TOP | Rectangle.BOTTOM);
+        left.setBorderColor(FinLedgerPdfTheme.BORDER_LIGHT);
+        left.setPaddingTop(6f);
+        left.setPaddingBottom(6f);
+        left.setHorizontalAlignment(Element.ALIGN_LEFT);
+        left.setVerticalAlignment(Element.ALIGN_MIDDLE);
+        banner.addCell(left);
+
+        PdfPCell center = new PdfPCell(new Phrase(docNumber != null ? docNumber : "", FinLedgerPdfTheme.FONT_DOC_TITLE));
+        center.setBorder(Rectangle.TOP | Rectangle.BOTTOM);
+        center.setBorderColor(FinLedgerPdfTheme.BORDER_LIGHT);
+        center.setPaddingTop(6f);
+        center.setPaddingBottom(6f);
+        center.setHorizontalAlignment(Element.ALIGN_CENTER);
+        center.setVerticalAlignment(Element.ALIGN_MIDDLE);
+        banner.addCell(center);
+
+        PdfPCell right = new PdfPCell(new Phrase(arTitle != null ? arTitle : "", FinLedgerPdfTheme.FONT_AR_TITLE));
+        right.setRunDirection(PdfWriter.RUN_DIRECTION_RTL);
+        right.setBorder(Rectangle.TOP | Rectangle.BOTTOM);
+        right.setBorderColor(FinLedgerPdfTheme.BORDER_LIGHT);
+        right.setPaddingTop(6f);
+        right.setPaddingBottom(6f);
+        right.setHorizontalAlignment(Element.ALIGN_RIGHT);
+        right.setVerticalAlignment(Element.ALIGN_MIDDLE);
+        banner.addCell(right);
+
+        document.add(banner);
+    }
+
+    /**
+     * Dark charcoal bilingual table headers (Arabic on top RTL, English uppercase below) with crisp grid borders.
+     */
+    public static void addZatcaLineTableHeaders(PdfPTable table, String[] enHeaders, String[] arHeaders, int[] alignments) {
+        for (int i = 0; i < enHeaders.length; i++) {
+            PdfPCell cell = new PdfPCell();
+            cell.setBackgroundColor(FinLedgerPdfTheme.TABLE_DARK_BG);
+            cell.setBorder(Rectangle.BOX);
+            cell.setBorderColor(FinLedgerPdfTheme.BORDER_MEDIUM);
+            cell.setBorderWidth(0.75f);
+            cell.setPaddingTop(6f);
+            cell.setPaddingBottom(6f);
+            cell.setPaddingLeft(5f);
+            cell.setPaddingRight(5f);
+            cell.setVerticalAlignment(Element.ALIGN_MIDDLE);
+
+            if (arHeaders != null && i < arHeaders.length && arHeaders[i] != null && !arHeaders[i].isBlank()) {
+                cell.addElement(rtlBlock(arHeaders[i], FinLedgerPdfTheme.FONT_AR_TH_WHITE, alignments[i]));
+            }
+            Paragraph enP = new Paragraph(enHeaders[i], FinLedgerPdfTheme.FONT_TH_WHITE);
+            enP.setAlignment(alignments[i]);
+            enP.setLeading(9.5f);
+            cell.addElement(enP);
+
+            table.addCell(cell);
+        }
+    }
+
+    public static PdfPCell zatcaGridBodyCell(String text, Font font, int alignment, boolean shaded) {
+        PdfPCell cell = new PdfPCell(new Phrase(text != null && !text.isBlank() ? text : "-", font));
+        if (shaded) {
+            cell.setBackgroundColor(FinLedgerPdfTheme.SURFACE_LIGHT);
+        }
+        cell.setBorder(Rectangle.BOX);
+        cell.setBorderColor(FinLedgerPdfTheme.BORDER_LIGHT);
+        cell.setBorderWidth(0.6f);
+        cell.setPaddingTop(6f);
+        cell.setPaddingBottom(6f);
+        cell.setPaddingLeft(5f);
+        cell.setPaddingRight(5f);
+        cell.setHorizontalAlignment(alignment);
+        cell.setVerticalAlignment(Element.ALIGN_MIDDLE);
+        return cell;
+    }
+
+    public static PdfPCell zatcaBilingualItemCell(String enText, String arText, boolean shaded) {
+        if (arText == null || arText.isBlank()) {
+            return zatcaGridBodyCell(enText, FinLedgerPdfTheme.FONT_BODY_BOLD, Element.ALIGN_LEFT, shaded);
+        }
+        PdfPCell cell = new PdfPCell();
+        if (shaded) {
+            cell.setBackgroundColor(FinLedgerPdfTheme.SURFACE_LIGHT);
+        }
+        cell.setBorder(Rectangle.BOX);
+        cell.setBorderColor(FinLedgerPdfTheme.BORDER_LIGHT);
+        cell.setBorderWidth(0.6f);
+        cell.setPaddingTop(6f);
+        cell.setPaddingBottom(6f);
+        cell.setPaddingLeft(5f);
+        cell.setPaddingRight(5f);
+        cell.setVerticalAlignment(Element.ALIGN_MIDDLE);
+
+        Paragraph enP = new Paragraph(enText != null && !enText.isBlank() ? enText : "-", FinLedgerPdfTheme.FONT_BODY_BOLD);
+        enP.setAlignment(Element.ALIGN_LEFT);
+        enP.setLeading(11f);
+        cell.addElement(enP);
+        cell.addElement(rtlBlock(arText, FinLedgerPdfTheme.FONT_AR_BODY, Element.ALIGN_RIGHT));
+        return cell;
+    }
+
+    private static PdfPCell buildBilingualMetaCardCell(
+            String enTitle,
+            String arTitle,
+            List<BilingualMetaRow> rows,
+            float padLeft,
+            float padRight
+    ) {
+        PdfPCell wrapper = new PdfPCell();
+        wrapper.setBorder(Rectangle.NO_BORDER);
+        wrapper.setPaddingTop(0f);
+        wrapper.setPaddingBottom(0f);
+        wrapper.setPaddingLeft(padLeft);
+        wrapper.setPaddingRight(padRight);
+
+        PdfPTable card = new PdfPTable(1);
+        card.setWidthPercentage(100);
+        PdfPCell box = new PdfPCell();
+        box.setBorder(Rectangle.NO_BORDER);
+        box.setPadding(10f);
+        box.setCellEvent(new PdfCellRenderers.RoundedBoxCellEvent(
+                FinLedgerPdfTheme.SURFACE_LIGHT, FinLedgerPdfTheme.BORDER_LIGHT, 5f, 0.85f));
+
+        PdfPTable titleRow = new PdfPTable(2);
+        titleRow.setWidthPercentage(100);
+        titleRow.setSpacingAfter(5f);
+        PdfPCell enTitleCell = new PdfPCell(new Phrase(enTitle, FinLedgerPdfTheme.FONT_CARD_LABEL));
+        enTitleCell.setBorder(Rectangle.NO_BORDER);
+        enTitleCell.setPadding(0f);
+        titleRow.addCell(enTitleCell);
+
+        PdfPCell arTitleCell = new PdfPCell(new Phrase(arTitle != null ? arTitle : "", FinLedgerPdfTheme.FONT_AR_CARD_LABEL));
+        arTitleCell.setRunDirection(PdfWriter.RUN_DIRECTION_RTL);
+        arTitleCell.setHorizontalAlignment(Element.ALIGN_RIGHT);
+        arTitleCell.setBorder(Rectangle.NO_BORDER);
+        arTitleCell.setPadding(0f);
+        titleRow.addCell(arTitleCell);
+        box.addElement(titleRow);
+
+        for (BilingualMetaRow row : rows) {
+            if (row == null || row.value() == null || row.value().isBlank()) continue;
+            if ((row.enLabel() == null || row.enLabel().isBlank()) && (row.arLabel() == null || row.arLabel().isBlank())) {
+                Paragraph p = new Paragraph(row.value(), FinLedgerPdfTheme.FONT_BODY_BOLD);
+                p.setLeading(12.5f);
+                box.addElement(p);
+            } else {
+                Phrase phrase = new Phrase();
+                if (row.enLabel() != null && !row.enLabel().isBlank()) {
+                    phrase.add(new com.lowagie.text.Chunk(row.enLabel() + ": ", FinLedgerPdfTheme.FONT_META));
+                }
+                phrase.add(new com.lowagie.text.Chunk(row.value(), FinLedgerPdfTheme.FONT_BODY_BOLD));
+                Paragraph p = new Paragraph(phrase);
+                p.setLeading(12f);
+                box.addElement(p);
+
+                if (row.arLabel() != null && !row.arLabel().isBlank()) {
+                    PdfPTable arLbl = rtlBlock(row.arLabel(), FinLedgerPdfTheme.FONT_AR_META, Element.ALIGN_RIGHT);
+                    arLbl.setSpacingAfter(2f);
+                    box.addElement(arLbl);
+                }
+            }
+        }
+
+        card.addCell(box);
+        wrapper.addElement(card);
+        return wrapper;
+    }
+
+    public static void addBilingualLineTableHeaders(PdfPTable table, String[] enHeaders, String[] arHeaders, int[] alignments) {
+        for (int i = 0; i < enHeaders.length; i++) {
+            PdfPCell cell = new PdfPCell();
+            cell.setBackgroundColor(FinLedgerPdfTheme.SURFACE_LIGHT);
+            cell.setBorder(Rectangle.BOTTOM);
+            cell.setBorderColorBottom(FinLedgerPdfTheme.BORDER_MEDIUM);
+            cell.setBorderWidthBottom(1.5f);
+            cell.setPaddingTop(6f);
+            cell.setPaddingBottom(6f);
+            cell.setPaddingLeft(6f);
+            cell.setPaddingRight(6f);
+            cell.setVerticalAlignment(Element.ALIGN_MIDDLE);
+
+            Paragraph enP = new Paragraph(enHeaders[i], FinLedgerPdfTheme.FONT_TH);
+            enP.setAlignment(alignments[i]);
+            cell.addElement(enP);
+
+            if (arHeaders != null && i < arHeaders.length && arHeaders[i] != null && !arHeaders[i].isBlank()) {
+                cell.addElement(rtlBlock(arHeaders[i], FinLedgerPdfTheme.FONT_AR_TH, alignments[i]));
+            }
+            table.addCell(cell);
+        }
+    }
+
+    public static PdfPCell bilingualLineBodyCell(String enText, String arText, Font enFont, Font arFont, int alignment) {
+        if (arText == null || arText.isBlank()) {
+            return lineBodyCell(enText, enFont, alignment);
+        }
+        PdfPCell cell = new PdfPCell();
+        cell.setBorder(Rectangle.BOTTOM);
+        cell.setBorderColorBottom(FinLedgerPdfTheme.SURFACE_SHADED);
+        cell.setBorderWidthBottom(0.75f);
+        cell.setPaddingTop(6f);
+        cell.setPaddingBottom(6f);
+        cell.setPaddingLeft(6f);
+        cell.setPaddingRight(6f);
+        cell.setVerticalAlignment(Element.ALIGN_MIDDLE);
+
+        Paragraph enP = new Paragraph(enText != null ? enText : "-", enFont);
+        enP.setAlignment(alignment);
+        cell.addElement(enP);
+        cell.addElement(rtlBlock(arText, arFont, Element.ALIGN_RIGHT));
+        return cell;
+    }
+
+    public static void addBilingualTotalsCard(Document document, List<BilingualTotalsRow> rows) throws DocumentException {
+        PdfPTable outer = new PdfPTable(1);
+        outer.setWidthPercentage(52);
+        outer.setHorizontalAlignment(Element.ALIGN_RIGHT);
+        outer.setSpacingBefore(12f);
+
+        PdfPCell cardCell = new PdfPCell();
+        cardCell.setBorder(Rectangle.NO_BORDER);
+        cardCell.setPadding(10f);
+        cardCell.setCellEvent(new PdfCellRenderers.RoundedBoxCellEvent(
+                FinLedgerPdfTheme.SURFACE_LIGHT, FinLedgerPdfTheme.BORDER_LIGHT, 5f, 0.85f));
+
+        PdfPTable inner = new PdfPTable(3);
+        inner.setWidthPercentage(100);
+        inner.setWidths(new float[]{36f, 32f, 32f});
+
+        for (BilingualTotalsRow row : rows) {
+            Font enFont = row.emphasized() ? FinLedgerPdfTheme.FONT_MAJOR : FinLedgerPdfTheme.FONT_BODY;
+            Font arFont = row.emphasized() ? FinLedgerPdfTheme.FONT_AR_MAJOR : FinLedgerPdfTheme.FONT_AR_BODY;
+            int border = row.dividerAbove() ? Rectangle.TOP : Rectangle.NO_BORDER;
+            float padTop = row.dividerAbove() ? 6f : 3.5f;
+
+            PdfPCell lbl = new PdfPCell(new Phrase(row.enLabel(), enFont));
+            lbl.setBorder(border);
+            lbl.setBorderColorTop(FinLedgerPdfTheme.BORDER_MEDIUM);
+            lbl.setBorderWidthTop(1f);
+            lbl.setPaddingTop(padTop);
+            lbl.setPaddingBottom(3.5f);
+            lbl.setPaddingLeft(2f);
+            lbl.setPaddingRight(4f);
+            inner.addCell(lbl);
+
+            PdfPCell arLbl = new PdfPCell(new Phrase(row.arLabel() != null ? row.arLabel() : "", arFont));
+            arLbl.setRunDirection(PdfWriter.RUN_DIRECTION_RTL);
+            arLbl.setHorizontalAlignment(Element.ALIGN_RIGHT);
+            arLbl.setBorder(border);
+            arLbl.setBorderColorTop(FinLedgerPdfTheme.BORDER_MEDIUM);
+            arLbl.setBorderWidthTop(1f);
+            arLbl.setPaddingTop(padTop);
+            arLbl.setPaddingBottom(3.5f);
+            arLbl.setPaddingLeft(2f);
+            arLbl.setPaddingRight(4f);
+            inner.addCell(arLbl);
+
+            PdfPCell val = new PdfPCell(new Phrase(row.value(), enFont));
+            val.setBorder(border);
+            val.setBorderColorTop(FinLedgerPdfTheme.BORDER_MEDIUM);
+            val.setBorderWidthTop(1f);
+            val.setHorizontalAlignment(Element.ALIGN_RIGHT);
+            val.setPaddingTop(padTop);
+            val.setPaddingBottom(3.5f);
+            val.setPaddingLeft(4f);
+            val.setPaddingRight(2f);
+            inner.addCell(val);
+        }
+
+        cardCell.addElement(inner);
+        outer.addCell(cardCell);
+        document.add(outer);
+    }
+
+    public static void addBilingualNotesBox(Document document, String enTitle, String arTitle, String notes) throws DocumentException {
+        if (notes == null || notes.isBlank()) return;
+        PdfPTable wrap = new PdfPTable(1);
+        wrap.setWidthPercentage(100);
+        wrap.setSpacingBefore(14f);
+
+        PdfPCell cell = new PdfPCell();
+        cell.setBorder(Rectangle.NO_BORDER);
+        cell.setPadding(10f);
+        cell.setCellEvent(new PdfCellRenderers.RoundedBoxCellEvent(
+                FinLedgerPdfTheme.SURFACE_LIGHT, FinLedgerPdfTheme.BORDER_LIGHT, 5f, 0.85f));
+
+        PdfPTable titleRow = new PdfPTable(2);
+        titleRow.setWidthPercentage(100);
+        titleRow.setSpacingAfter(4f);
+        PdfPCell enCell = new PdfPCell(new Phrase(enTitle, FinLedgerPdfTheme.FONT_CARD_LABEL));
+        enCell.setBorder(Rectangle.NO_BORDER);
+        enCell.setPadding(0f);
+        titleRow.addCell(enCell);
+
+        PdfPCell arCell = new PdfPCell(new Phrase(arTitle != null ? arTitle : "", FinLedgerPdfTheme.FONT_AR_CARD_LABEL));
+        arCell.setRunDirection(PdfWriter.RUN_DIRECTION_RTL);
+        arCell.setHorizontalAlignment(Element.ALIGN_RIGHT);
+        arCell.setBorder(Rectangle.NO_BORDER);
+        arCell.setPadding(0f);
+        titleRow.addCell(arCell);
+        cell.addElement(titleRow);
+
+        cell.addElement(new Paragraph(notes, FinLedgerPdfTheme.FONT_BODY));
+
+        wrap.addCell(cell);
+        document.add(wrap);
+    }
 
     public static void addTwoColumnMetaCards(
             Document document,

@@ -77,6 +77,7 @@ public class ItemServiceImpl implements ItemService {
                     item.getSku(),
                     item.getBarcode(),
                     item.getName(),
+                    item.getNameAr(),
                     item.getCategoryId(),
                     catName,
                     item.getItemType(),
@@ -131,6 +132,7 @@ public class ItemServiceImpl implements ItemService {
         item.setCompanyId(companyId);
         item.setSku(sku);
         item.setName(request.name().trim());
+        item.setNameAr(request.nameAr().trim());
         if (request.costingMethod() == null) {
             item.setCostingMethod(CostingMethod.WEIGHTED_AVERAGE);
         }
@@ -169,6 +171,7 @@ public class ItemServiceImpl implements ItemService {
 
         item.setSku(sku);
         item.setName(request.name().trim());
+        item.setNameAr(request.nameAr().trim());
         item.setBarcode(request.barcode());
         item.setCategoryId(request.categoryId());
         item.setItemType(request.itemType());
@@ -227,6 +230,7 @@ public class ItemServiceImpl implements ItemService {
                 item.getSku(),
                 item.getBarcode(),
                 item.getName(),
+                item.getNameAr(),
                 item.getCategoryId(),
                 catName,
                 item.getItemType(),

@@ -20,6 +20,10 @@ public record ItemRequest(
     @Size(max = 150, message = "Item name cannot exceed 150 characters")
     String name,
 
+    @NotBlank(message = "Arabic item name is required")
+    @Size(max = 150, message = "Arabic item name cannot exceed 150 characters")
+    String nameAr,
+
     Long categoryId,
 
     @NotNull(message = "Item type is required")
@@ -37,5 +41,14 @@ public record ItemRequest(
     Long taxRateId,
     String imagePath,
     Boolean isActive
-) {}
+) {
+    public ItemRequest(
+            String sku, String barcode, String name, Long categoryId, ItemType itemType,
+            String unit, CostingMethod costingMethod, BigDecimal salesPrice, BigDecimal purchasePrice,
+            BigDecimal reorderLevel, BigDecimal reorderQty, Long incomeAccountId, Long cogsAccountId,
+            Long inventoryAccountId, Long taxRateId, String imagePath, Boolean isActive) {
+        this(sku, barcode, name, name, categoryId, itemType, unit, costingMethod, salesPrice, purchasePrice,
+                reorderLevel, reorderQty, incomeAccountId, cogsAccountId, inventoryAccountId, taxRateId, imagePath, isActive);
+    }
+}
 

@@ -26,6 +26,9 @@ public class Item extends BaseEntity {
     @Column(name = "name", length = 150, nullable = false)
     private String name;
 
+    @Column(name = "name_ar", length = 150, nullable = false)
+    private String nameAr;
+
     @Column(name = "category_id")
     private Long categoryId;
 
@@ -110,6 +113,14 @@ public class Item extends BaseEntity {
 
     public void setName(String name) {
         this.name = name;
+    }
+
+    public String getNameAr() {
+        return nameAr;
+    }
+
+    public void setNameAr(String nameAr) {
+        this.nameAr = nameAr;
     }
 
     public Long getCategoryId() {

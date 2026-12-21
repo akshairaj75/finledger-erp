@@ -37,6 +37,18 @@ public final class PdfBrandingHeaderBuilder {
             String subtitle,
             String statusBadge
     ) {
+        addDocumentHeader(document, company, fileStorageService, documentTitle, null, subtitle, statusBadge);
+    }
+
+    public static void addDocumentHeader(
+            Document document,
+            Company company,
+            FileStorageService fileStorageService,
+            String documentTitle,
+            String documentTitleAr,
+            String subtitle,
+            String statusBadge
+    ) {
         try {
             PdfPTable header = new PdfPTable(2);
             header.setWidthPercentage(100);
@@ -108,8 +120,14 @@ public final class PdfBrandingHeaderBuilder {
 
             Paragraph titlePara = new Paragraph(documentTitle, FinLedgerPdfTheme.FONT_DOC_TITLE);
             titlePara.setAlignment(Element.ALIGN_RIGHT);
-            titlePara.setSpacingAfter(3f);
+            titlePara.setSpacingAfter(documentTitleAr != null && !documentTitleAr.isBlank() ? 1f : 3f);
             rightCell.addElement(titlePara);
+
+            if (documentTitleAr != null && !documentTitleAr.isBlank()) {
+                PdfPTable arTitleTbl = PdfBillingHelper.rtlBlock(documentTitleAr, FinLedgerPdfTheme.FONT_AR_TITLE, Element.ALIGN_RIGHT);
+                arTitleTbl.setSpacingAfter(3f);
+                rightCell.addElement(arTitleTbl);
+            }
 
             if (subtitle != null && !subtitle.isBlank()) {
                 Paragraph subPara = new Paragraph(subtitle, FinLedgerPdfTheme.FONT_DOC_SUB);
