@@ -8,6 +8,7 @@ import com.backend.finledger.purchases.dto.OpenBillDto;
 import com.backend.finledger.purchases.dto.VendorDto;
 import com.backend.finledger.purchases.dto.VendorRequest;
 import com.backend.finledger.purchases.entity.Bill;
+import com.backend.finledger.purchases.entity.BillDocType;
 import com.backend.finledger.purchases.entity.BillStatus;
 import com.backend.finledger.purchases.entity.Vendor;
 import com.backend.finledger.purchases.mapper.PurchasesMapper;
@@ -137,7 +138,10 @@ public class VendorServiceImpl implements VendorService {
                 .orElseThrow(() -> new BusinessException("VENDOR_NOT_FOUND", "Vendor not found with id: " + vendorId));
 
         List<Bill> bills = billRepository.findByCompanyIdAndVendorIdAndStatusInAndBalanceDueGreaterThan(
-                companyId, vendorId, Set.of(BillStatus.APPROVED, BillStatus.PARTIAL), BigDecimal.ZERO);
+                companyId, vendorId, Set.of(BillStatus.APPROVED, BillStatus.PARTIAL), BigDecimal.ZERO)
+                .stream()
+                .filter(b -> b.getDocType() == BillDocType.BILL)
+                .toList();
 
         return purchasesMapper.toOpenBillDtoList(bills);
     }

@@ -158,7 +158,9 @@ public class CustomerServiceImpl implements CustomerService {
                 customerId,
                 List.of(InvoiceStatus.SENT, InvoiceStatus.PARTIAL, InvoiceStatus.OVERDUE),
                 BigDecimal.ZERO
-        );
+        ).stream()
+                .filter(i -> i.getDocType() == InvoiceDocType.INVOICE)
+                .toList();
 
         return salesMapper.toOpenInvoiceDtoList(openInvoices);
     }
