@@ -510,11 +510,16 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
 
     @Override
     public ConvertToInvoiceResponse convertToInvoice(Long id) {
-        return convertToInvoice(id, null);
+        return convertToInvoice(id, null, null, null);
     }
 
     @Override
     public ConvertToInvoiceResponse convertToInvoice(Long id, LocalDate invoiceDate) {
+        return convertToInvoice(id, invoiceDate, null, null);
+    }
+
+    @Override
+    public ConvertToInvoiceResponse convertToInvoice(Long id, LocalDate invoiceDate, LocalDate dueDate, String notes) {
         Long companyId = CurrentUser.getCompanyId();
         DeliveryNote dn = deliveryNoteRepository.findByCompanyIdAndId(companyId, id)
                 .orElseThrow(() -> new BusinessException("DELIVERY_NOTE_NOT_FOUND", "Delivery note not found with id: " + id));
@@ -576,14 +581,19 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
         }
 
         LocalDate effectiveInvoiceDate = invoiceDate != null ? invoiceDate : LocalDate.now();
+        String effectiveNotes = (notes != null && !notes.isBlank())
+                ? notes.trim()
+                : (dn.getNotes() != null && !dn.getNotes().isBlank()
+                    ? dn.getNotes().trim()
+                    : "Converted from Delivery Note " + dn.getDeliveryNo());
         InvoiceRequest invoiceRequest = new InvoiceRequest(
                 InvoiceDocType.INVOICE,
                 dn.getCustomerId(),
                 effectiveInvoiceDate,
-                null,
+                dueDate,
                 quotation != null ? quotation.getCurrencyCode() : null,
                 null,
-                "Converted from Delivery Note " + dn.getDeliveryNo(),
+                effectiveNotes,
                 dn.getQuotationId(),
                 null,
                 invoiceLines,

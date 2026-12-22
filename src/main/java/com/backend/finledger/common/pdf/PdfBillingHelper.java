@@ -28,17 +28,24 @@ public final class PdfBillingHelper {
 
     /**
      * Wraps Arabic text in a single-cell RTL PdfPTable so OpenPDF's BidiLine + ArabicLigaturizer shape glyphs properly.
+     * Note: OpenPDF swaps ALIGN_LEFT/ALIGN_RIGHT inside RUN_DIRECTION_RTL cells.
      */
-    public static PdfPTable rtlBlock(String text, Font font, int alignment) {
+    public static PdfPTable rtlBlock(String text, Font font, int visualAlignment) {
         PdfPTable t = new PdfPTable(1);
         t.setWidthPercentage(100);
         PdfPCell c = new PdfPCell(new Phrase(text != null ? text : "", font));
         c.setRunDirection(PdfWriter.RUN_DIRECTION_RTL);
-        c.setHorizontalAlignment(alignment);
+        c.setHorizontalAlignment(toRtlCellAlignment(visualAlignment));
         c.setBorder(Rectangle.NO_BORDER);
         c.setPadding(0f);
         t.addCell(c);
         return t;
+    }
+
+    private static int toRtlCellAlignment(int visualAlignment) {
+        if (visualAlignment == Element.ALIGN_RIGHT) return Element.ALIGN_LEFT;
+        if (visualAlignment == Element.ALIGN_LEFT) return Element.ALIGN_RIGHT;
+        return visualAlignment;
     }
 
     public static void addBilingualTwoColumnMetaCards(
@@ -100,7 +107,7 @@ public final class PdfBillingHelper {
         right.setBorderColor(FinLedgerPdfTheme.BORDER_LIGHT);
         right.setPaddingTop(6f);
         right.setPaddingBottom(6f);
-        right.setHorizontalAlignment(Element.ALIGN_RIGHT);
+        right.setHorizontalAlignment(Element.ALIGN_LEFT);
         right.setVerticalAlignment(Element.ALIGN_MIDDLE);
         banner.addCell(right);
 
@@ -108,7 +115,7 @@ public final class PdfBillingHelper {
     }
 
     /**
-     * Dark charcoal bilingual table headers (Arabic on top RTL, English uppercase below) with crisp grid borders.
+     * Dark charcoal bilingual table headers (English on top, Arabic RTL below, both centered with clean spacing).
      */
     public static void addZatcaLineTableHeaders(PdfPTable table, String[] enHeaders, String[] arHeaders, int[] alignments) {
         for (int i = 0; i < enHeaders.length; i++) {
@@ -117,20 +124,24 @@ public final class PdfBillingHelper {
             cell.setBorder(Rectangle.BOX);
             cell.setBorderColor(FinLedgerPdfTheme.BORDER_MEDIUM);
             cell.setBorderWidth(0.75f);
-            cell.setPaddingTop(6f);
-            cell.setPaddingBottom(6f);
+            cell.setPaddingTop(7f);
+            cell.setPaddingBottom(7f);
             cell.setPaddingLeft(5f);
             cell.setPaddingRight(5f);
             cell.setVerticalAlignment(Element.ALIGN_MIDDLE);
 
-            if (arHeaders != null && i < arHeaders.length && arHeaders[i] != null && !arHeaders[i].isBlank()) {
-                cell.addElement(rtlBlock(arHeaders[i], FinLedgerPdfTheme.FONT_AR_TH_WHITE, alignments[i]));
-            }
             Paragraph enP = new Paragraph(enHeaders[i], FinLedgerPdfTheme.FONT_TH_WHITE);
-            enP.setAlignment(alignments[i]);
+            enP.setAlignment(Element.ALIGN_CENTER);
             enP.setLeading(9.5f);
+            boolean hasAr = arHeaders != null && i < arHeaders.length && arHeaders[i] != null && !arHeaders[i].isBlank();
+            if (hasAr) {
+                enP.setSpacingAfter(3f);
+            }
             cell.addElement(enP);
 
+            if (hasAr) {
+                cell.addElement(rtlBlock(arHeaders[i], FinLedgerPdfTheme.FONT_AR_TH_WHITE, Element.ALIGN_CENTER));
+            }
             table.addCell(cell);
         }
     }
@@ -209,7 +220,7 @@ public final class PdfBillingHelper {
 
         PdfPCell arTitleCell = new PdfPCell(new Phrase(arTitle != null ? arTitle : "", FinLedgerPdfTheme.FONT_AR_CARD_LABEL));
         arTitleCell.setRunDirection(PdfWriter.RUN_DIRECTION_RTL);
-        arTitleCell.setHorizontalAlignment(Element.ALIGN_RIGHT);
+        arTitleCell.setHorizontalAlignment(Element.ALIGN_LEFT);
         arTitleCell.setBorder(Rectangle.NO_BORDER);
         arTitleCell.setPadding(0f);
         titleRow.addCell(arTitleCell);
@@ -217,25 +228,59 @@ public final class PdfBillingHelper {
 
         for (BilingualMetaRow row : rows) {
             if (row == null || row.value() == null || row.value().isBlank()) continue;
+            String cleanValue = row.value().replaceAll("\\r?\\n+", ", ").trim();
             if ((row.enLabel() == null || row.enLabel().isBlank()) && (row.arLabel() == null || row.arLabel().isBlank())) {
-                Paragraph p = new Paragraph(row.value(), FinLedgerPdfTheme.FONT_BODY_BOLD);
+                Paragraph p = new Paragraph(cleanValue, FinLedgerPdfTheme.FONT_BODY_BOLD);
                 p.setLeading(12.5f);
+                p.setSpacingAfter(3f);
                 box.addElement(p);
             } else {
-                Phrase phrase = new Phrase();
-                if (row.enLabel() != null && !row.enLabel().isBlank()) {
-                    phrase.add(new com.lowagie.text.Chunk(row.enLabel() + ": ", FinLedgerPdfTheme.FONT_META));
-                }
-                phrase.add(new com.lowagie.text.Chunk(row.value(), FinLedgerPdfTheme.FONT_BODY_BOLD));
-                Paragraph p = new Paragraph(phrase);
-                p.setLeading(12f);
-                box.addElement(p);
+                PdfPTable rowTbl = new PdfPTable(3);
+                rowTbl.setWidthPercentage(100);
+                rowTbl.setWidths(new float[]{21f, 55f, 24f});
 
-                if (row.arLabel() != null && !row.arLabel().isBlank()) {
-                    PdfPTable arLbl = rtlBlock(row.arLabel(), FinLedgerPdfTheme.FONT_AR_META, Element.ALIGN_RIGHT);
-                    arLbl.setSpacingAfter(2f);
-                    box.addElement(arLbl);
-                }
+                PdfPCell enCell = new PdfPCell(new Phrase(
+                        row.enLabel() != null && !row.enLabel().isBlank() ? row.enLabel() + ":" : "",
+                        FinLedgerPdfTheme.FONT_META));
+                enCell.setBorder(Rectangle.BOTTOM);
+                enCell.setBorderColorBottom(FinLedgerPdfTheme.SURFACE_SHADED);
+                enCell.setBorderWidthBottom(0.5f);
+                enCell.setPaddingTop(3f);
+                enCell.setPaddingBottom(3.5f);
+                enCell.setPaddingLeft(0f);
+                enCell.setPaddingRight(4f);
+                enCell.setHorizontalAlignment(Element.ALIGN_LEFT);
+                enCell.setVerticalAlignment(Element.ALIGN_MIDDLE);
+                rowTbl.addCell(enCell);
+
+                PdfPCell valCell = new PdfPCell(new Phrase(cleanValue, FinLedgerPdfTheme.FONT_BODY));
+                valCell.setBorder(Rectangle.BOTTOM);
+                valCell.setBorderColorBottom(FinLedgerPdfTheme.SURFACE_SHADED);
+                valCell.setBorderWidthBottom(0.5f);
+                valCell.setPaddingTop(3f);
+                valCell.setPaddingBottom(3.5f);
+                valCell.setPaddingLeft(4f);
+                valCell.setPaddingRight(4f);
+                valCell.setHorizontalAlignment(Element.ALIGN_LEFT);
+                valCell.setVerticalAlignment(Element.ALIGN_MIDDLE);
+                rowTbl.addCell(valCell);
+
+                PdfPCell arCell = new PdfPCell(new Phrase(
+                        row.arLabel() != null && !row.arLabel().isBlank() ? row.arLabel() + " :" : "",
+                        FinLedgerPdfTheme.FONT_AR_META));
+                arCell.setRunDirection(PdfWriter.RUN_DIRECTION_RTL);
+                arCell.setHorizontalAlignment(Element.ALIGN_LEFT);
+                arCell.setBorder(Rectangle.BOTTOM);
+                arCell.setBorderColorBottom(FinLedgerPdfTheme.SURFACE_SHADED);
+                arCell.setBorderWidthBottom(0.5f);
+                arCell.setPaddingTop(3f);
+                arCell.setPaddingBottom(3.5f);
+                arCell.setPaddingLeft(4f);
+                arCell.setPaddingRight(0f);
+                arCell.setVerticalAlignment(Element.ALIGN_MIDDLE);
+                rowTbl.addCell(arCell);
+
+                box.addElement(rowTbl);
             }
         }
 
@@ -323,7 +368,7 @@ public final class PdfBillingHelper {
 
             PdfPCell arLbl = new PdfPCell(new Phrase(row.arLabel() != null ? row.arLabel() : "", arFont));
             arLbl.setRunDirection(PdfWriter.RUN_DIRECTION_RTL);
-            arLbl.setHorizontalAlignment(Element.ALIGN_RIGHT);
+            arLbl.setHorizontalAlignment(Element.ALIGN_LEFT);
             arLbl.setBorder(border);
             arLbl.setBorderColorTop(FinLedgerPdfTheme.BORDER_MEDIUM);
             arLbl.setBorderWidthTop(1f);
@@ -372,7 +417,7 @@ public final class PdfBillingHelper {
 
         PdfPCell arCell = new PdfPCell(new Phrase(arTitle != null ? arTitle : "", FinLedgerPdfTheme.FONT_AR_CARD_LABEL));
         arCell.setRunDirection(PdfWriter.RUN_DIRECTION_RTL);
-        arCell.setHorizontalAlignment(Element.ALIGN_RIGHT);
+        arCell.setHorizontalAlignment(Element.ALIGN_LEFT);
         arCell.setBorder(Rectangle.NO_BORDER);
         arCell.setPadding(0f);
         titleRow.addCell(arCell);

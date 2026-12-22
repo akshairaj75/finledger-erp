@@ -68,8 +68,10 @@ public class DeliveryNoteController {
     @PreAuthorize("hasAuthority('QUOTATION_CONVERT') or hasAuthority('INVOICE_CREATE')")
     public ResponseEntity<ConvertToInvoiceResponse> convertToInvoice(
             @PathVariable Long id,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) java.time.LocalDate invoiceDate) {
-        return ResponseEntity.ok(deliveryNoteService.convertToInvoice(id, invoiceDate));
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) java.time.LocalDate invoiceDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) java.time.LocalDate dueDate,
+            @RequestParam(required = false) String notes) {
+        return ResponseEntity.ok(deliveryNoteService.convertToInvoice(id, invoiceDate, dueDate, notes));
     }
 
     @PostMapping("/{id}/void")

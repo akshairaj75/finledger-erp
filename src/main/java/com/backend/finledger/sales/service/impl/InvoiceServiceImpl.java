@@ -966,15 +966,15 @@ public class InvoiceServiceImpl implements InvoiceService {
                     document,
                     company,
                     fileStorageService,
-                    docTitle,
-                    "# " + invoice.getInvoiceNo(),
-                    invoice.getStatus().name()
+                    "",
+                    "",
+                    null
             );
 
             PdfBillingHelper.addBilingualTitleBanner(document, docTitle, invoice.getInvoiceNo(), docTitleAr);
 
             List<PdfBillingHelper.BilingualMetaRow> billToRows = new ArrayList<>();
-            billToRows.add(new PdfBillingHelper.BilingualMetaRow(null, null, customer.getName() + " (" + customer.getCode() + ")"));
+            billToRows.add(new PdfBillingHelper.BilingualMetaRow("Customer", "العميل", customer.getName() + " (" + customer.getCode() + ")"));
             if (customer.getTrn() != null && !customer.getTrn().isBlank()) {
                 billToRows.add(new PdfBillingHelper.BilingualMetaRow("VAT Number", "الرقم الضريبي", customer.getTrn()));
             }
@@ -1008,13 +1008,13 @@ public class InvoiceServiceImpl implements InvoiceService {
 
             PdfPTable table = new PdfPTable(8);
             table.setWidthPercentage(100);
-            table.setWidths(new float[]{5f, 22f, 20f, 8f, 11f, 7f, 11f, 16f});
+            table.setWidths(new float[]{5f, 22f, 19f, 8f, 11f, 8f, 11f, 16f});
             table.setHeaderRows(1);
 
             PdfBillingHelper.addZatcaLineTableHeaders(
                     table,
                     new String[]{"#", "ITEM", "DESCRIPTION", "QTY", "UNIT PRICE", "DISC %", "VAT", "TOTAL (" + invoice.getCurrencyCode() + ")"},
-                    new String[]{"#", "الصنف", "الوصف", "الكمية", "سعر الوحدة", "الخصم", "قيمة الضريبة", "المجموع شامل الضريبة"},
+                    new String[]{"", "الصنف", "الوصف", "الكمية", "سعر الوحدة", "الخصم", "قيمة الضريبة", "المجموع بدون الضريبة"},
                     new int[]{Element.ALIGN_CENTER, Element.ALIGN_LEFT, Element.ALIGN_LEFT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT}
             );
 
@@ -1044,7 +1044,9 @@ public class InvoiceServiceImpl implements InvoiceService {
                                 ? FinLedgerPdfTheme.fmtQty(line.getDiscountPct()) + "%" : "-",
                         FinLedgerPdfTheme.FONT_BODY, Element.ALIGN_RIGHT, shaded));
                 table.addCell(PdfBillingHelper.zatcaGridBodyCell(FinLedgerPdfTheme.fmtMoney(line.getTaxAmount()), FinLedgerPdfTheme.FONT_BODY, Element.ALIGN_RIGHT, shaded));
-                table.addCell(PdfBillingHelper.zatcaGridBodyCell(FinLedgerPdfTheme.fmtMoney(line.getLineTotal()), FinLedgerPdfTheme.FONT_BODY_BOLD, Element.ALIGN_RIGHT, shaded));
+                BigDecimal lineExclVat = line.getLineTotal().subtract(
+                        line.getTaxAmount() != null ? line.getTaxAmount() : BigDecimal.ZERO);
+                table.addCell(PdfBillingHelper.zatcaGridBodyCell(FinLedgerPdfTheme.fmtMoney(lineExclVat), FinLedgerPdfTheme.FONT_BODY_BOLD, Element.ALIGN_RIGHT, shaded));
             }
             document.add(table);
 

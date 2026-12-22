@@ -18,6 +18,7 @@ public interface DeliveryNoteService {
     DeliveryNoteDto dispatchDeliveryNote(Long id, boolean createBackorder);
     ConvertToInvoiceResponse convertToInvoice(Long id);
     ConvertToInvoiceResponse convertToInvoice(Long id, LocalDate invoiceDate);
+    ConvertToInvoiceResponse convertToInvoice(Long id, LocalDate invoiceDate, LocalDate dueDate, String notes);
     DeliveryNoteDto voidDeliveryNote(Long id, String reason);
     byte[] generateDeliveryNotePdf(Long id);
 }

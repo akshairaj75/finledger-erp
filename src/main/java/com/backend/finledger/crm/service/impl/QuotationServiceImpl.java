@@ -375,12 +375,18 @@ public class QuotationServiceImpl implements QuotationService {
     @Override
     @PreAuthorize("hasAuthority('QUOTATION_CONVERT')")
     public ConvertToInvoiceResponse convertToInvoice(Long id) {
-        return convertToInvoice(id, null);
+        return convertToInvoice(id, null, null, null);
     }
 
     @Override
     @PreAuthorize("hasAuthority('QUOTATION_CONVERT')")
     public ConvertToInvoiceResponse convertToInvoice(Long id, LocalDate invoiceDate) {
+        return convertToInvoice(id, invoiceDate, null, null);
+    }
+
+    @Override
+    @PreAuthorize("hasAuthority('QUOTATION_CONVERT')")
+    public ConvertToInvoiceResponse convertToInvoice(Long id, LocalDate invoiceDate, LocalDate dueDate, String notes) {
         Long companyId = CurrentUser.getCompanyId();
         Quotation quotation = quotationRepository.findByCompanyIdAndId(companyId, id)
                 .orElseThrow(() -> new BusinessException("QUOTATION_NOT_FOUND", "Quotation not found with id: " + id));
@@ -446,14 +452,17 @@ public class QuotationServiceImpl implements QuotationService {
         }
 
         LocalDate effectiveInvoiceDate = invoiceDate != null ? invoiceDate : LocalDate.now();
+        String effectiveNotes = (notes != null && !notes.isBlank())
+                ? notes.trim()
+                : "Converted from Quotation " + quotation.getQuotationNo();
         InvoiceRequest invoiceRequest = new InvoiceRequest(
                 InvoiceDocType.INVOICE,
                 quotation.getCustomerId(),
                 effectiveInvoiceDate,
-                null,
+                dueDate,
                 quotation.getCurrencyCode(),
                 null,
-                "Converted from Quotation " + quotation.getQuotationNo(),
+                effectiveNotes,
                 quotation.getId(),
                 null,
                 invoiceLines

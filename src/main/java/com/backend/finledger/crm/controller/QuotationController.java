@@ -84,8 +84,10 @@ public class QuotationController {
     @PreAuthorize("hasAuthority('QUOTATION_CONVERT')")
     public ResponseEntity<ConvertToInvoiceResponse> convertToInvoice(
             @PathVariable Long id,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) java.time.LocalDate invoiceDate) {
-        return ResponseEntity.ok(quotationService.convertToInvoice(id, invoiceDate));
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) java.time.LocalDate invoiceDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) java.time.LocalDate dueDate,
+            @RequestParam(required = false) String notes) {
+        return ResponseEntity.ok(quotationService.convertToInvoice(id, invoiceDate, dueDate, notes));
     }
 
     @GetMapping("/{id}/pdf")

@@ -812,5 +812,65 @@ class DeliveryNoteTest {
 
         verify(accountRepository, never()).findByCompanyIdAndCode(1L, "1400");
     }
+
+    @Test
+    void convertToInvoiceForwardsCustomDueDateAndNotes() {
+        DeliveryNote dn = new DeliveryNote();
+        dn.setId(88L);
+        dn.setCompanyId(1L);
+        dn.setDeliveryNo("DLV-0002");
+        dn.setQuotationId(10L);
+        dn.setCustomerId(20L);
+        dn.setWarehouseId(5L);
+        dn.setNotes("Original DN note");
+        dn.setStatus(DeliveryNoteStatus.DISPATCHED);
+
+        DeliveryNoteLine dnl = new DeliveryNoteLine();
+        dnl.setLineNo((short) 1);
+        dnl.setQuotationLineId(101L);
+        dnl.setItemId(30L);
+        dnl.setDescription("Air Purifier");
+        dnl.setQuantity(new BigDecimal("2"));
+        dn.addLine(dnl);
+
+        Quotation q = new Quotation();
+        q.setId(10L);
+        q.setQuotationNo("QT-0010");
+        q.setCurrencyCode("SAR");
+        QuotationLine ql = new QuotationLine();
+        ql.setId(101L);
+        ql.setUnitPrice(new BigDecimal("250"));
+        ql.setDiscountPct(BigDecimal.ZERO);
+        q.getLines().add(ql);
+
+        Account inc = new Account();
+        inc.setId(41L);
+        inc.setAccountType(AccountType.INCOME);
+
+        Item item = new Item();
+        item.setId(30L);
+        item.setIncomeAccountId(41L);
+
+        InvoiceDto invDto = mock(InvoiceDto.class);
+        when(invDto.id()).thenReturn(501L);
+        when(invDto.invoiceNo()).thenReturn("INV-0501");
+
+        when(deliveryNoteRepository.findByCompanyIdAndId(1L, 88L)).thenReturn(Optional.of(dn));
+        when(quotationRepository.findByCompanyIdAndId(1L, 10L)).thenReturn(Optional.of(q));
+        when(accountRepository.findByCompanyIdAndCode(1L, "4100")).thenReturn(Optional.of(inc));
+        when(itemRepository.findByCompanyIdAndId(1L, 30L)).thenReturn(Optional.of(item));
+        when(invoiceService.createInvoice(any(InvoiceRequest.class))).thenReturn(invDto);
+
+        LocalDate invoiceDate = LocalDate.of(2026, 9, 15);
+        LocalDate dueDate = LocalDate.of(2026, 10, 30);
+        ConvertToInvoiceResponse res = service.convertToInvoice(88L, invoiceDate, dueDate, "  Net 45 days custom terms  ");
+
+        ArgumentCaptor<InvoiceRequest> captor = ArgumentCaptor.forClass(InvoiceRequest.class);
+        verify(invoiceService).createInvoice(captor.capture());
+        assertEquals(invoiceDate, captor.getValue().invoiceDate());
+        assertEquals(dueDate, captor.getValue().dueDate());
+        assertEquals("Net 45 days custom terms", captor.getValue().notes());
+        assertEquals(501L, res.invoiceId());
+    }
 }
 
