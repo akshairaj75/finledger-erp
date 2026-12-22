@@ -50,10 +50,16 @@ public class AuditLogController {
             Instant createdAt
     ) {}
 
+    public ResponseEntity<PageResponse<AuditLogDto>> searchLogs(
+            String entity, Long userId, LocalDate from, LocalDate to, Pageable pageable) {
+        return searchLogs(entity, null, userId, from, to, pageable);
+    }
+
     @GetMapping
     @PreAuthorize("hasAuthority('SETTINGS_EDIT') or hasAuthority('COMPANY_VIEW') or hasAuthority('REPORT_VIEW')")
     public ResponseEntity<PageResponse<AuditLogDto>> searchLogs(
             @RequestParam(required = false) String entity,
+            @RequestParam(required = false) AuditAction action,
             @RequestParam(required = false) Long userId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
@@ -64,7 +70,7 @@ public class AuditLogController {
         Instant fromInstant = from != null ? from.atStartOfDay(ZoneOffset.UTC).toInstant() : null;
         Instant toInstant = to != null ? to.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant() : null;
 
-        Page<AuditLog> page = auditLogRepository.searchLogs(companyId, entityFilter, userId, fromInstant, toInstant, pageable);
+        Page<AuditLog> page = auditLogRepository.searchLogs(companyId, entityFilter, action, userId, fromInstant, toInstant, pageable);
         Map<Long, String> userNames = userRepository.findByCompanyId(companyId, Pageable.unpaged()).getContent().stream()
                 .collect(Collectors.toMap(User::getId, User::getFullName, (a, b) -> a));
 

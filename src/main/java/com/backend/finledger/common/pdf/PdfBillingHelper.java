@@ -4,6 +4,7 @@ import com.lowagie.text.Document;
 import com.lowagie.text.DocumentException;
 import com.lowagie.text.Element;
 import com.lowagie.text.Font;
+import com.lowagie.text.Image;
 import com.lowagie.text.Paragraph;
 import com.lowagie.text.Phrase;
 import com.lowagie.text.Rectangle;
@@ -338,17 +339,15 @@ public final class PdfBillingHelper {
     }
 
     public static void addBilingualTotalsCard(Document document, List<BilingualTotalsRow> rows) throws DocumentException {
-        PdfPTable outer = new PdfPTable(1);
-        outer.setWidthPercentage(58);
-        outer.setHorizontalAlignment(Element.ALIGN_RIGHT);
-        outer.setSpacingBefore(12f);
+        addBilingualTotalsCard(document, rows, null, null);
+    }
 
-        PdfPCell cardCell = new PdfPCell();
-        cardCell.setBorder(Rectangle.NO_BORDER);
-        cardCell.setPadding(10f);
-        cardCell.setCellEvent(new PdfCellRenderers.RoundedBoxCellEvent(
-                FinLedgerPdfTheme.SURFACE_LIGHT, FinLedgerPdfTheme.BORDER_LIGHT, 5f, 0.85f));
-
+    public static void addBilingualTotalsCard(
+            Document document,
+            List<BilingualTotalsRow> rows,
+            Image leftQrImage,
+            String leftQrCaption
+    ) throws DocumentException {
         PdfPTable inner = new PdfPTable(3);
         inner.setWidthPercentage(100);
         inner.setWidths(new float[]{36f, 38f, 26f});
@@ -393,9 +392,54 @@ public final class PdfBillingHelper {
             inner.addCell(val);
         }
 
+        PdfPCell cardCell = new PdfPCell();
+        cardCell.setBorder(Rectangle.NO_BORDER);
+        cardCell.setPadding(10f);
+        cardCell.setCellEvent(new PdfCellRenderers.RoundedBoxCellEvent(
+                FinLedgerPdfTheme.SURFACE_LIGHT, FinLedgerPdfTheme.BORDER_LIGHT, 5f, 0.85f));
         cardCell.addElement(inner);
-        outer.addCell(cardCell);
-        document.add(outer);
+
+        if (leftQrImage == null) {
+            PdfPTable outer = new PdfPTable(1);
+            outer.setWidthPercentage(58);
+            outer.setHorizontalAlignment(Element.ALIGN_RIGHT);
+            outer.setSpacingBefore(12f);
+            outer.addCell(cardCell);
+            document.add(outer);
+            return;
+        }
+
+        PdfPTable layout = new PdfPTable(2);
+        layout.setWidthPercentage(100);
+        layout.setWidths(new float[]{40f, 60f});
+        layout.setSpacingBefore(12f);
+
+        PdfPCell qrCell = new PdfPCell();
+        qrCell.setBorder(Rectangle.NO_BORDER);
+        qrCell.setPadding(4f);
+        qrCell.setHorizontalAlignment(Element.ALIGN_LEFT);
+        qrCell.setVerticalAlignment(Element.ALIGN_MIDDLE);
+        leftQrImage.scaleToFit(96f, 96f);
+        leftQrImage.setAlignment(Element.ALIGN_LEFT);
+        qrCell.addElement(leftQrImage);
+        if (leftQrCaption != null && !leftQrCaption.isBlank()) {
+            Paragraph cap = new Paragraph(leftQrCaption, FinLedgerPdfTheme.FONT_META);
+            cap.setAlignment(Element.ALIGN_LEFT);
+            cap.setSpacingBefore(4f);
+            qrCell.addElement(cap);
+        }
+        layout.addCell(qrCell);
+
+        PdfPTable rightWrap = new PdfPTable(1);
+        rightWrap.setWidthPercentage(100);
+        rightWrap.addCell(cardCell);
+        PdfPCell rightCell = new PdfPCell(rightWrap);
+        rightCell.setBorder(Rectangle.NO_BORDER);
+        rightCell.setPadding(0f);
+        rightCell.setVerticalAlignment(Element.ALIGN_TOP);
+        layout.addCell(rightCell);
+
+        document.add(layout);
     }
 
     public static void addBilingualNotesBox(Document document, String enTitle, String arTitle, String notes) throws DocumentException {

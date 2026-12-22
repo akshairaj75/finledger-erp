@@ -71,7 +71,12 @@ public class AuditEntityListener {
             "id", "version", "createdat", "updatedat", "createdby", "updatedby", "companyid"
     );
     private static final Set<String> EXCLUDED_ENTITIES = Set.of(
-            "AuditLog", "NumberSeries", "RefreshToken", "UserSession"
+            "AuditLog", "NumberSeries", "RefreshToken", "UserSession",
+            "InvoiceLine", "BillLine", "QuotationLine", "DeliveryNoteLine",
+            "JournalLine", "ExpenseLine", "ReceiptAllocation", "PaymentAllocation",
+            "StockAdjustmentLine", "StockTransferLine", "StockBalance",
+            "StockReservation", "StockMovement", "BankStatementLine",
+            "BankReconciliationMatch"
     );
     private static final ThreadLocal<AuditAction> ACTION_OVERRIDE = new ThreadLocal<>();
 
@@ -206,11 +211,11 @@ public class AuditEntityListener {
 
         if (newStatus != null && !Objects.equals(oldStatus, newStatus)) {
             return switch (newStatus) {
-                case "POSTED" -> AuditAction.POST;
+                case "POSTED", "SENT", "DISPATCHED" -> AuditAction.POST;
                 case "VOID", "VOIDED" -> AuditAction.VOID;
-                case "APPROVED" -> AuditAction.APPROVE;
+                case "APPROVED", "ACCEPTED" -> AuditAction.APPROVE;
                 case "REJECTED" -> AuditAction.REJECT;
-                case "CONVERTED" -> AuditAction.CONVERT;
+                case "CONVERTED", "INVOICED" -> AuditAction.CONVERT;
                 default -> AuditAction.UPDATE;
             };
         }

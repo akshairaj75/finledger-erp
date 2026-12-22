@@ -12,6 +12,7 @@ public enum AuditAction {
     APPROVE,
     REJECT,
     CONVERT,
-    LOGIN
+    LOGIN,
+    FAILED
 }
 

@@ -1,5 +1,6 @@
 package com.backend.finledger.common;
 
+import com.backend.finledger.audit.service.AuditFailureService;
 import jakarta.persistence.EntityNotFoundException;
 import jakarta.persistence.OptimisticLockException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -10,6 +11,7 @@ import java.util.NoSuchElementException;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -32,6 +34,22 @@ public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
+    private AuditFailureService auditFailureService;
+
+    public GlobalExceptionHandler() {
+    }
+
+    @Autowired(required = false)
+    public GlobalExceptionHandler(AuditFailureService auditFailureService) {
+        this.auditFailureService = auditFailureService;
+    }
+
+    private void recordFailure(HttpServletRequest request, int status, String code, String message) {
+        if (auditFailureService != null) {
+            auditFailureService.logFailure(request, status, code, message);
+        }
+    }
+
     /**
      * HTTP 400 - Validation errors (field errors).
      */
@@ -51,6 +69,7 @@ public class GlobalExceptionHandler {
                 request.getRequestURI(),
                 fieldErrors
         );
+        recordFailure(request, HttpStatus.BAD_REQUEST.value(), "VALIDATION_FAILED", message);
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(apiError);
     }
 
@@ -176,6 +195,7 @@ public class GlobalExceptionHandler {
                 ex.getMessage(),
                 request.getRequestURI()
         );
+        recordFailure(request, HttpStatus.FORBIDDEN.value(), apiError.code(), ex.getMessage());
         return ResponseEntity.status(HttpStatus.FORBIDDEN).body(apiError);
     }
 
@@ -187,6 +207,7 @@ public class GlobalExceptionHandler {
                 "Access is denied: " + ex.getMessage(),
                 request.getRequestURI()
         );
+        recordFailure(request, HttpStatus.FORBIDDEN.value(), "FORBIDDEN", apiError.message());
         return ResponseEntity.status(HttpStatus.FORBIDDEN).body(apiError);
     }
 
@@ -216,6 +237,7 @@ public class GlobalExceptionHandler {
                 "Concurrent modification detected. The record was modified by another transaction. Please reload and try again.",
                 request.getRequestURI()
         );
+        recordFailure(request, HttpStatus.CONFLICT.value(), "CONFLICT", apiError.message());
         return ResponseEntity.status(HttpStatus.CONFLICT).body(apiError);
     }
 
@@ -228,6 +250,7 @@ public class GlobalExceptionHandler {
                 "Database constraint violation occurred.",
                 request.getRequestURI()
         );
+        recordFailure(request, HttpStatus.CONFLICT.value(), "CONFLICT", apiError.message());
         return ResponseEntity.status(HttpStatus.CONFLICT).body(apiError);
     }
 
@@ -242,6 +265,7 @@ public class GlobalExceptionHandler {
                 ex.getMessage(),
                 request.getRequestURI()
         );
+        recordFailure(request, HttpStatus.UNPROCESSABLE_ENTITY.value(), apiError.code(), ex.getMessage());
         return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY).body(apiError);
     }
 

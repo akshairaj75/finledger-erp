@@ -1077,13 +1077,15 @@ public class InvoiceServiceImpl implements InvoiceService {
             totalRows.add(new PdfBillingHelper.BilingualTotalsRow("Grand Total (Incl. VAT)", "المجموع شامل الضريبة", FinLedgerPdfTheme.fmtMoney(invoice.getTotal()) + " " + ccy, true, true));
             totalRows.add(new PdfBillingHelper.BilingualTotalsRow("Amount Paid", "المبلغ المدفوع", FinLedgerPdfTheme.fmtMoney(invoice.getAmountPaid()) + " " + ccy, false, false));
             totalRows.add(new PdfBillingHelper.BilingualTotalsRow("Balance Due", "الرصيد المستحق", FinLedgerPdfTheme.fmtMoney(invoice.getBalanceDue()) + " " + ccy, true, true));
-            PdfBillingHelper.addBilingualTotalsCard(document, totalRows);
+            Image qrImage = buildZatcaQrImage(invoice.getZatcaQrCode());
+            PdfBillingHelper.addBilingualTotalsCard(
+                    document,
+                    totalRows,
+                    qrImage,
+                    qrImage != null ? "ZATCA Phase 2 E-Invoice QR" : null
+            );
 
             PdfBillingHelper.addBilingualNotesBox(document, "NOTES & TERMS", "الملاحظات والشروط", invoice.getNotes());
-
-            if (invoice.getZatcaQrCode() != null && !invoice.getZatcaQrCode().isBlank()) {
-                addZatcaQrBlock(document, invoice.getZatcaQrCode());
-            }
 
             document.close();
             return baos.toByteArray();
@@ -1092,33 +1094,18 @@ public class InvoiceServiceImpl implements InvoiceService {
         }
     }
 
-    private void addZatcaQrBlock(Document document, String qrPayload) {
+    private Image buildZatcaQrImage(String qrPayload) {
+        if (qrPayload == null || qrPayload.isBlank()) {
+            return null;
+        }
         try (ByteArrayOutputStream qrOut = new ByteArrayOutputStream()) {
             QRCodeWriter writer = new QRCodeWriter();
             BitMatrix matrix = writer.encode(qrPayload, BarcodeFormat.QR_CODE, 160, 160);
             MatrixToImageWriter.writeToStream(matrix, "PNG", qrOut);
-
-            Image qrImage = Image.getInstance(qrOut.toByteArray());
-            qrImage.scaleToFit(90f, 90f);
-
-            PdfPTable qrTable = new PdfPTable(1);
-            qrTable.setWidthPercentage(100);
-            qrTable.setSpacingBefore(10f);
-
-            PdfPCell labelCell = new PdfPCell(new Phrase("ZATCA Phase 2 E-Invoice QR", FinLedgerPdfTheme.FONT_META));
-            labelCell.setBorder(0);
-            labelCell.setHorizontalAlignment(Element.ALIGN_RIGHT);
-            qrTable.addCell(labelCell);
-
-            PdfPCell imgCell = new PdfPCell(qrImage, false);
-            imgCell.setBorder(0);
-            imgCell.setHorizontalAlignment(Element.ALIGN_RIGHT);
-            imgCell.setPaddingTop(4f);
-            qrTable.addCell(imgCell);
-
-            document.add(qrTable);
+            return Image.getInstance(qrOut.toByteArray());
         } catch (Exception ex) {
             log.warn("Failed to render ZATCA QR code on invoice PDF: {}", ex.getMessage());
+            return null;
         }
     }
 
