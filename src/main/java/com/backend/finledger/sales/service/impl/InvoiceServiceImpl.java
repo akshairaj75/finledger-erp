@@ -962,13 +962,10 @@ public class InvoiceServiceImpl implements InvoiceService {
                     company.getLegalName(), docTitle + " #" + invoice.getInvoiceNo()));
             document.open();
 
-            PdfBrandingHeaderBuilder.addDocumentHeader(
+            PdfBrandingHeaderBuilder.addCenteredLogoHeader(
                     document,
                     company,
-                    fileStorageService,
-                    "",
-                    "",
-                    null
+                    fileStorageService
             );
 
             PdfBillingHelper.addBilingualTitleBanner(document, docTitle, invoice.getInvoiceNo(), docTitleAr);
@@ -1006,18 +1003,20 @@ public class InvoiceServiceImpl implements InvoiceService {
             PdfBillingHelper.addBilingualTwoColumnMetaCards(
                     document, "BILL TO", "فاتورة إلى", billToRows, detailsTitle, detailsTitleAr, metaRows);
 
-            PdfPTable table = new PdfPTable(8);
+            PdfPTable table = new PdfPTable(9);
             table.setWidthPercentage(100);
-            table.setWidths(new float[]{5f, 22f, 19f, 8f, 11f, 8f, 11f, 16f});
+            table.setWidths(new float[]{4f, 20f, 17f, 7f, 10f, 7f, 8f, 11f, 16f});
             table.setHeaderRows(1);
 
             PdfBillingHelper.addZatcaLineTableHeaders(
                     table,
-                    new String[]{"#", "ITEM", "DESCRIPTION", "QTY", "UNIT PRICE", "DISC %", "VAT", "TOTAL (" + invoice.getCurrencyCode() + ")"},
-                    new String[]{"", "الصنف", "الوصف", "الكمية", "سعر الوحدة", "الخصم", "قيمة الضريبة", "المجموع بدون الضريبة"},
-                    new int[]{Element.ALIGN_CENTER, Element.ALIGN_LEFT, Element.ALIGN_LEFT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT}
+                    new String[]{"#", "ITEM", "DESCRIPTION", "QTY", "UNIT PRICE", "DISC %", "VAT %", "VAT", "TOTAL (" + invoice.getCurrencyCode() + ")"},
+                    new String[]{"", "الصنف", "الوصف", "الكمية", "سعر الوحدة", "الخصم", "نسبة الضريبة", "قيمة الضريبة", "المجموع بدون ضريبة"},
+                    new int[]{Element.ALIGN_CENTER, Element.ALIGN_LEFT, Element.ALIGN_LEFT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT}
             );
 
+            Map<Long, BigDecimal> taxRateCache = new java.util.HashMap<>();
+            java.util.Set<BigDecimal> distinctPositiveRates = new java.util.LinkedHashSet<>();
             int rowIdx = 0;
             for (InvoiceLine line : invoice.getLines()) {
                 boolean shaded = (rowIdx++ % 2 == 1);
@@ -1039,10 +1038,25 @@ public class InvoiceServiceImpl implements InvoiceService {
                 table.addCell(PdfBillingHelper.zatcaGridBodyCell(line.getDescription(), FinLedgerPdfTheme.FONT_BODY, Element.ALIGN_LEFT, shaded));
                 table.addCell(PdfBillingHelper.zatcaGridBodyCell(FinLedgerPdfTheme.fmtQty(line.getQuantity()), FinLedgerPdfTheme.FONT_BODY, Element.ALIGN_RIGHT, shaded));
                 table.addCell(PdfBillingHelper.zatcaGridBodyCell(FinLedgerPdfTheme.fmtMoney(line.getUnitPrice()), FinLedgerPdfTheme.FONT_BODY, Element.ALIGN_RIGHT, shaded));
+                BigDecimal discPct = line.getDiscountPct() != null ? line.getDiscountPct() : BigDecimal.ZERO;
                 table.addCell(PdfBillingHelper.zatcaGridBodyCell(
-                        line.getDiscountPct() != null && line.getDiscountPct().compareTo(BigDecimal.ZERO) > 0
-                                ? FinLedgerPdfTheme.fmtQty(line.getDiscountPct()) + "%" : "-",
+                        FinLedgerPdfTheme.fmtQty(discPct) + "%",
                         FinLedgerPdfTheme.FONT_BODY, Element.ALIGN_RIGHT, shaded));
+
+                BigDecimal vatRatePct = BigDecimal.ZERO;
+                if (line.getTaxRateId() != null) {
+                    vatRatePct = taxRateCache.computeIfAbsent(line.getTaxRateId(), trId ->
+                            taxRateRepository.findByCompanyIdAndId(companyId, trId)
+                                    .map(TaxRate::getRate)
+                                    .orElse(BigDecimal.ZERO));
+                }
+                if (vatRatePct.compareTo(BigDecimal.ZERO) > 0) {
+                    distinctPositiveRates.add(vatRatePct.stripTrailingZeros());
+                }
+                table.addCell(PdfBillingHelper.zatcaGridBodyCell(
+                        FinLedgerPdfTheme.fmtQty(vatRatePct) + "%",
+                        FinLedgerPdfTheme.FONT_BODY, Element.ALIGN_RIGHT, shaded));
+
                 table.addCell(PdfBillingHelper.zatcaGridBodyCell(FinLedgerPdfTheme.fmtMoney(line.getTaxAmount()), FinLedgerPdfTheme.FONT_BODY, Element.ALIGN_RIGHT, shaded));
                 BigDecimal lineExclVat = line.getLineTotal().subtract(
                         line.getTaxAmount() != null ? line.getTaxAmount() : BigDecimal.ZERO);
@@ -1051,12 +1065,15 @@ public class InvoiceServiceImpl implements InvoiceService {
             document.add(table);
 
             String ccy = invoice.getCurrencyCode();
+            String vatSummaryEn = distinctPositiveRates.size() == 1
+                    ? "VAT (" + FinLedgerPdfTheme.fmtQty(distinctPositiveRates.iterator().next()) + "%)"
+                    : "VAT Amount";
             List<PdfBillingHelper.BilingualTotalsRow> totalRows = new ArrayList<>();
-            totalRows.add(new PdfBillingHelper.BilingualTotalsRow("Subtotal (Excl. VAT)", "المجموع الفرعي بدون الضريبة", FinLedgerPdfTheme.fmtMoney(invoice.getSubtotal()) + " " + ccy, false, false));
+            totalRows.add(new PdfBillingHelper.BilingualTotalsRow("Subtotal (Excl. VAT)", "المجموع الفرعي بدون ضريبة", FinLedgerPdfTheme.fmtMoney(invoice.getSubtotal()) + " " + ccy, false, false));
             if (invoice.getDiscountTotal() != null && invoice.getDiscountTotal().compareTo(BigDecimal.ZERO) > 0) {
                 totalRows.add(new PdfBillingHelper.BilingualTotalsRow("Discount", "الخصم", "-" + FinLedgerPdfTheme.fmtMoney(invoice.getDiscountTotal()) + " " + ccy, false, false));
             }
-            totalRows.add(new PdfBillingHelper.BilingualTotalsRow("VAT Amount", "قيمة الضريبة", FinLedgerPdfTheme.fmtMoney(invoice.getTaxTotal()) + " " + ccy, false, false));
+            totalRows.add(new PdfBillingHelper.BilingualTotalsRow(vatSummaryEn, "قيمة الضريبة", FinLedgerPdfTheme.fmtMoney(invoice.getTaxTotal()) + " " + ccy, false, false));
             totalRows.add(new PdfBillingHelper.BilingualTotalsRow("Grand Total (Incl. VAT)", "المجموع شامل الضريبة", FinLedgerPdfTheme.fmtMoney(invoice.getTotal()) + " " + ccy, true, true));
             totalRows.add(new PdfBillingHelper.BilingualTotalsRow("Amount Paid", "المبلغ المدفوع", FinLedgerPdfTheme.fmtMoney(invoice.getAmountPaid()) + " " + ccy, false, false));
             totalRows.add(new PdfBillingHelper.BilingualTotalsRow("Balance Due", "الرصيد المستحق", FinLedgerPdfTheme.fmtMoney(invoice.getBalanceDue()) + " " + ccy, true, true));

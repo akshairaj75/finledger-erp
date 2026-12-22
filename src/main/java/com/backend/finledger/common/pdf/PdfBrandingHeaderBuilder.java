@@ -73,37 +73,7 @@ public final class PdfBrandingHeaderBuilder {
                 leftCell.addElement(logo);
             }
 
-            String companyName = (company != null && company.getLegalName() != null && !company.getLegalName().isBlank())
-                    ? company.getLegalName() : "FinLedger ERP";
-            Paragraph compPara = new Paragraph(companyName, FinLedgerPdfTheme.FONT_COMPANY);
-            compPara.setSpacingAfter(2f);
-            leftCell.addElement(compPara);
-
-            if (company != null) {
-                List<String> metaLines = new ArrayList<>();
-                if (company.getTrn() != null && !company.getTrn().isBlank()) {
-                    metaLines.add("TRN: " + company.getTrn());
-                }
-                if (company.getAddress() != null && !company.getAddress().isBlank()) {
-                    metaLines.add(company.getAddress());
-                }
-                StringBuilder contact = new StringBuilder();
-                if (company.getEmail() != null && !company.getEmail().isBlank()) {
-                    contact.append(company.getEmail());
-                }
-                if (company.getPhone() != null && !company.getPhone().isBlank()) {
-                    if (!contact.isEmpty()) contact.append("  •  ");
-                    contact.append(company.getPhone());
-                }
-                if (!contact.isEmpty()) {
-                    metaLines.add(contact.toString());
-                }
-                for (String ml : metaLines) {
-                    Paragraph p = new Paragraph(ml, FinLedgerPdfTheme.FONT_META);
-                    p.setLeading(11f);
-                    leftCell.addElement(p);
-                }
-            }
+            addCompanyEnglishDetails(leftCell, company);
             header.addCell(leftCell);
 
             // Right: Document Title, Subtitle, Optional Status Pill
@@ -149,6 +119,91 @@ public final class PdfBrandingHeaderBuilder {
             document.add(header);
         } catch (Exception e) {
             log.warn("Failed to render PDF branding header: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Renders a 3-column bilingual invoice header:
+     * English company details on the left, company logo centered, and right side reserved for Arabic company details.
+     */
+    public static void addCenteredLogoHeader(
+            Document document,
+            Company company,
+            FileStorageService fileStorageService
+    ) {
+        try {
+            PdfPTable header = new PdfPTable(3);
+            header.setWidthPercentage(100);
+            header.setWidths(new float[]{40f, 20f, 40f});
+            header.setSpacingAfter(12f);
+
+            PdfPCell leftCell = createHeaderBandCell(0f, 6f, Element.ALIGN_LEFT, Element.ALIGN_TOP);
+            addCompanyEnglishDetails(leftCell, company);
+            header.addCell(leftCell);
+
+            PdfPCell centerCell = createHeaderBandCell(4f, 4f, Element.ALIGN_CENTER, Element.ALIGN_MIDDLE);
+            Image logo = loadCompanyLogo(company, fileStorageService);
+            if (logo != null) {
+                logo.scaleToFit(95f, 44f);
+                logo.setAlignment(Element.ALIGN_CENTER);
+                centerCell.addElement(logo);
+            }
+            header.addCell(centerCell);
+
+            PdfPCell rightCell = createHeaderBandCell(6f, 0f, Element.ALIGN_RIGHT, Element.ALIGN_TOP);
+            header.addCell(rightCell);
+
+            document.add(header);
+        } catch (Exception e) {
+            log.warn("Failed to render centered-logo PDF header: {}", e.getMessage());
+        }
+    }
+
+    private static PdfPCell createHeaderBandCell(float padLeft, float padRight, int hAlign, int vAlign) {
+        PdfPCell cell = new PdfPCell();
+        cell.setBorder(Rectangle.BOTTOM);
+        cell.setBorderColor(FinLedgerPdfTheme.BORDER_LIGHT);
+        cell.setBorderWidth(1.5f);
+        cell.setPaddingBottom(10f);
+        cell.setPaddingTop(0f);
+        cell.setPaddingLeft(padLeft);
+        cell.setPaddingRight(padRight);
+        cell.setHorizontalAlignment(hAlign);
+        cell.setVerticalAlignment(vAlign);
+        return cell;
+    }
+
+    private static void addCompanyEnglishDetails(PdfPCell cell, Company company) {
+        String companyName = (company != null && company.getLegalName() != null && !company.getLegalName().isBlank())
+                ? company.getLegalName() : "FinLedger ERP";
+        Paragraph compPara = new Paragraph(companyName, FinLedgerPdfTheme.FONT_COMPANY);
+        compPara.setSpacingAfter(2f);
+        cell.addElement(compPara);
+
+        if (company == null) return;
+
+        List<String> metaLines = new ArrayList<>();
+        if (company.getTrn() != null && !company.getTrn().isBlank()) {
+            metaLines.add("VAT Number: " + company.getTrn());
+        }
+        if (company.getAddress() != null && !company.getAddress().isBlank()) {
+            metaLines.add(company.getAddress());
+        }
+        StringBuilder contact = new StringBuilder();
+        if (company.getEmail() != null && !company.getEmail().isBlank()) {
+            contact.append(company.getEmail());
+        }
+        if (company.getPhone() != null && !company.getPhone().isBlank()) {
+            if (!contact.isEmpty()) contact.append("  •  ");
+            contact.append(company.getPhone());
+        }
+        if (!contact.isEmpty()) {
+            metaLines.add(contact.toString());
+        }
+        for (String ml : metaLines) {
+            Paragraph p = new Paragraph(ml, FinLedgerPdfTheme.FONT_META);
+            p.setLeading(11f);
+            cell.addElement(p);
         }
     }
 

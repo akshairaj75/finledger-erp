@@ -59,11 +59,11 @@ public final class PdfBillingHelper {
     ) throws DocumentException {
         PdfPTable outer = new PdfPTable(2);
         outer.setWidthPercentage(100);
-        outer.setWidths(new float[]{50f, 50f});
+        outer.setWidths(new float[]{56f, 44f});
         outer.setSpacingAfter(14f);
 
-        outer.addCell(buildBilingualMetaCardCell(leftEnTitle, leftArTitle, leftRows, 0f, 6f));
-        outer.addCell(buildBilingualMetaCardCell(rightEnTitle, rightArTitle, rightRows, 6f, 0f));
+        outer.addCell(buildBilingualMetaCardCell(leftEnTitle, leftArTitle, leftRows, 0f, 6f, Element.ALIGN_LEFT));
+        outer.addCell(buildBilingualMetaCardCell(rightEnTitle, rightArTitle, rightRows, 6f, 0f, Element.ALIGN_CENTER));
 
         document.add(outer);
     }
@@ -193,7 +193,8 @@ public final class PdfBillingHelper {
             String arTitle,
             List<BilingualMetaRow> rows,
             float padLeft,
-            float padRight
+            float padRight,
+            int valueAlignment
     ) {
         PdfPCell wrapper = new PdfPCell();
         wrapper.setBorder(Rectangle.NO_BORDER);
@@ -237,7 +238,9 @@ public final class PdfBillingHelper {
             } else {
                 PdfPTable rowTbl = new PdfPTable(3);
                 rowTbl.setWidthPercentage(100);
-                rowTbl.setWidths(new float[]{21f, 55f, 24f});
+                rowTbl.setWidths(valueAlignment == Element.ALIGN_CENTER
+                        ? new float[]{24f, 44f, 32f}
+                        : new float[]{21f, 52f, 27f});
 
                 PdfPCell enCell = new PdfPCell(new Phrase(
                         row.enLabel() != null && !row.enLabel().isBlank() ? row.enLabel() + ":" : "",
@@ -261,7 +264,7 @@ public final class PdfBillingHelper {
                 valCell.setPaddingBottom(3.5f);
                 valCell.setPaddingLeft(4f);
                 valCell.setPaddingRight(4f);
-                valCell.setHorizontalAlignment(Element.ALIGN_LEFT);
+                valCell.setHorizontalAlignment(valueAlignment);
                 valCell.setVerticalAlignment(Element.ALIGN_MIDDLE);
                 rowTbl.addCell(valCell);
 
@@ -336,7 +339,7 @@ public final class PdfBillingHelper {
 
     public static void addBilingualTotalsCard(Document document, List<BilingualTotalsRow> rows) throws DocumentException {
         PdfPTable outer = new PdfPTable(1);
-        outer.setWidthPercentage(52);
+        outer.setWidthPercentage(58);
         outer.setHorizontalAlignment(Element.ALIGN_RIGHT);
         outer.setSpacingBefore(12f);
 
@@ -348,7 +351,7 @@ public final class PdfBillingHelper {
 
         PdfPTable inner = new PdfPTable(3);
         inner.setWidthPercentage(100);
-        inner.setWidths(new float[]{36f, 32f, 32f});
+        inner.setWidths(new float[]{36f, 38f, 26f});
 
         for (BilingualTotalsRow row : rows) {
             Font enFont = row.emphasized() ? FinLedgerPdfTheme.FONT_MAJOR : FinLedgerPdfTheme.FONT_BODY;
