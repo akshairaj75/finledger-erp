@@ -92,6 +92,7 @@ public class GlobalExceptionHandler {
                 request.getRequestURI(),
                 fieldErrors
         );
+        recordFailure(request, HttpStatus.BAD_REQUEST.value(), "VALIDATION_FAILED", message);
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(apiError);
     }
 
@@ -118,6 +119,7 @@ public class GlobalExceptionHandler {
                 request.getRequestURI(),
                 fieldErrors
         );
+        recordFailure(request, HttpStatus.BAD_REQUEST.value(), "VALIDATION_FAILED", message);
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(apiError);
     }
 
@@ -139,6 +141,7 @@ public class GlobalExceptionHandler {
                 request.getRequestURI(),
                 fieldErrors
         );
+        recordFailure(request, HttpStatus.BAD_REQUEST.value(), "INVALID_PARAMETER_TYPE", message);
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(apiError);
     }
 
@@ -157,6 +160,7 @@ public class GlobalExceptionHandler {
                 detail != null && !detail.isBlank() ? detail : "Malformed request payload",
                 request.getRequestURI()
         );
+        recordFailure(request, HttpStatus.BAD_REQUEST.value(), "BAD_REQUEST", apiError.message());
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(apiError);
     }
 
@@ -281,6 +285,8 @@ public class GlobalExceptionHandler {
                 "An unexpected internal error occurred",
                 request.getRequestURI()
         );
+        recordFailure(request, HttpStatus.INTERNAL_SERVER_ERROR.value(), "INTERNAL_SERVER_ERROR",
+                ex.getMessage() != null ? ex.getMessage() : apiError.message());
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(apiError);
     }
 }

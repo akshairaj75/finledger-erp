@@ -68,7 +68,8 @@ public class AuditEntityListener {
             "passwordhash", "password", "tokenhash", "secret", "accesstoken", "refreshtoken"
     );
     private static final Set<String> IGNORED_FIELDS = Set.of(
-            "id", "version", "createdat", "updatedat", "createdby", "updatedby", "companyid"
+            "id", "version", "createdat", "updatedat", "createdby", "updatedby", "companyid",
+            "zatcasignedxml", "zatcaqrcode"
     );
     private static final Set<String> EXCLUDED_ENTITIES = Set.of(
             "AuditLog", "NumberSeries", "RefreshToken", "UserSession",
@@ -218,6 +219,13 @@ public class AuditEntityListener {
                 case "CONVERTED", "INVOICED" -> AuditAction.CONVERT;
                 default -> AuditAction.UPDATE;
             };
+        }
+        Object oldZatcaObj = oldSnapshot != null ? oldSnapshot.get("zatcaStatus") : null;
+        Object newZatcaObj = newSnapshot != null ? newSnapshot.get("zatcaStatus") : null;
+        String oldZatca = oldZatcaObj != null ? oldZatcaObj.toString().trim().toUpperCase(Locale.ROOT) : null;
+        String newZatca = newZatcaObj != null ? newZatcaObj.toString().trim().toUpperCase(Locale.ROOT) : null;
+        if ("REJECTED".equals(newZatca) && !Objects.equals(oldZatca, newZatca)) {
+            return AuditAction.REJECT;
         }
         return AuditAction.UPDATE;
     }
