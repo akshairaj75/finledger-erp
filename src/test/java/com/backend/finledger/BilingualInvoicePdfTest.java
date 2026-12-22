@@ -145,4 +145,32 @@ class BilingualInvoicePdfTest {
         String header = new String(pdf, 0, 5, StandardCharsets.US_ASCII);
         assertEquals("%PDF-", header);
     }
+
+    @Test
+    void convertsAmountsToWordsWithHalalas() {
+        assertEquals(
+                "Eight Thousand Nine Hundred Seventy Saudi Riyals and Zero Halalas Only",
+                com.backend.finledger.common.pdf.AmountInWords.toWords(new BigDecimal("8970.00"), "SAR")
+        );
+        assertEquals(
+                "One Hundred Twenty Three Saudi Riyals and Forty Five Halalas Only",
+                com.backend.finledger.common.pdf.AmountInWords.toWords(new BigDecimal("123.45"), "SAR")
+        );
+        assertEquals(
+                "One Saudi Riyal and One Halala Only",
+                com.backend.finledger.common.pdf.AmountInWords.toWords(new BigDecimal("1.01"), "SAR")
+        );
+        assertEquals(
+                "ثمانية آلاف وتسعمئة وسبعون ريالاً سعودياً وصفر هللة فقط لا غير",
+                com.backend.finledger.common.pdf.AmountInWords.toArabicWords(new BigDecimal("8970.00"), "SAR")
+        );
+        assertEquals(
+                "مئة وثلاثة وعشرون ريالاً سعودياً وخمس وأربعون هللةً فقط لا غير",
+                com.backend.finledger.common.pdf.AmountInWords.toArabicWords(new BigDecimal("123.45"), "SAR")
+        );
+        assertEquals(
+                "ريال سعودي واحد وهللة واحدة فقط لا غير",
+                com.backend.finledger.common.pdf.AmountInWords.toArabicWords(new BigDecimal("1.01"), "SAR")
+        );
+    }
 }

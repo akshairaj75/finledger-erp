@@ -60,7 +60,7 @@ public final class PdfBillingHelper {
     ) throws DocumentException {
         PdfPTable outer = new PdfPTable(2);
         outer.setWidthPercentage(100);
-        outer.setWidths(new float[]{56f, 44f});
+        outer.setWidths(new float[]{60f, 40f});
         outer.setSpacingAfter(14f);
 
         outer.addCell(buildBilingualMetaCardCell(leftEnTitle, leftArTitle, leftRows, 0f, 6f, Element.ALIGN_LEFT));
@@ -240,8 +240,8 @@ public final class PdfBillingHelper {
                 PdfPTable rowTbl = new PdfPTable(3);
                 rowTbl.setWidthPercentage(100);
                 rowTbl.setWidths(valueAlignment == Element.ALIGN_CENTER
-                        ? new float[]{24f, 44f, 32f}
-                        : new float[]{21f, 52f, 27f});
+                        ? new float[]{28f, 39f, 33f}
+                        : new float[]{19f, 56f, 25f});
 
                 PdfPCell enCell = new PdfPCell(new Phrase(
                         row.enLabel() != null && !row.enLabel().isBlank() ? row.enLabel() + ":" : "",
@@ -443,20 +443,38 @@ public final class PdfBillingHelper {
     }
 
     public static void addBilingualNotesBox(Document document, String enTitle, String arTitle, String notes) throws DocumentException {
-        if (notes == null || notes.isBlank()) return;
+        addBilingualNotesBox(document, enTitle, arTitle, notes, false);
+    }
+
+    public static void addBilingualNotesBox(Document document, String enTitle, String arTitle, String notes, boolean emphasized) throws DocumentException {
+        addBilingualNotesBox(document, enTitle, arTitle, notes, null, emphasized);
+    }
+
+    public static void addBilingualNotesBox(
+            Document document,
+            String enTitle,
+            String arTitle,
+            String enBody,
+            String arBody,
+            boolean emphasized
+    ) throws DocumentException {
+        if ((enBody == null || enBody.isBlank()) && (arBody == null || arBody.isBlank())) return;
         PdfPTable wrap = new PdfPTable(1);
         wrap.setWidthPercentage(100);
         wrap.setSpacingBefore(14f);
 
         PdfPCell cell = new PdfPCell();
         cell.setBorder(Rectangle.NO_BORDER);
-        cell.setPadding(10f);
+        cell.setPadding(emphasized ? 11f : 10f);
         cell.setCellEvent(new PdfCellRenderers.RoundedBoxCellEvent(
-                FinLedgerPdfTheme.SURFACE_LIGHT, FinLedgerPdfTheme.BORDER_LIGHT, 5f, 0.85f));
+                FinLedgerPdfTheme.SURFACE_LIGHT,
+                emphasized ? FinLedgerPdfTheme.BORDER_MEDIUM : FinLedgerPdfTheme.BORDER_LIGHT,
+                5f,
+                emphasized ? 1.1f : 0.85f));
 
         PdfPTable titleRow = new PdfPTable(2);
         titleRow.setWidthPercentage(100);
-        titleRow.setSpacingAfter(4f);
+        titleRow.setSpacingAfter(emphasized ? 5f : 4f);
         PdfPCell enCell = new PdfPCell(new Phrase(enTitle, FinLedgerPdfTheme.FONT_CARD_LABEL));
         enCell.setBorder(Rectangle.NO_BORDER);
         enCell.setPadding(0f);
@@ -470,7 +488,23 @@ public final class PdfBillingHelper {
         titleRow.addCell(arCell);
         cell.addElement(titleRow);
 
-        cell.addElement(new Paragraph(notes, FinLedgerPdfTheme.FONT_BODY));
+        if (enBody != null && !enBody.isBlank()) {
+            Paragraph body = new Paragraph(enBody, emphasized ? FinLedgerPdfTheme.FONT_MAJOR : FinLedgerPdfTheme.FONT_BODY);
+            if (emphasized) {
+                body.setLeading(14f);
+            }
+            if (arBody != null && !arBody.isBlank()) {
+                body.setSpacingAfter(8f);
+            }
+            cell.addElement(body);
+        }
+
+        if (arBody != null && !arBody.isBlank()) {
+            Font arFont = emphasized ? FinLedgerPdfTheme.FONT_AR_MAJOR : FinLedgerPdfTheme.FONT_AR_BODY;
+            PdfPTable arTbl = rtlBlock(arBody, arFont, Element.ALIGN_RIGHT);
+            arTbl.setSpacingBefore(2f);
+            cell.addElement(arTbl);
+        }
 
         wrap.addCell(cell);
         document.add(wrap);

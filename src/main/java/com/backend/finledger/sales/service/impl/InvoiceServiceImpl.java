@@ -1085,7 +1085,14 @@ public class InvoiceServiceImpl implements InvoiceService {
                     qrImage != null ? "ZATCA Phase 2 E-Invoice QR" : null
             );
 
-            PdfBillingHelper.addBilingualNotesBox(document, "NOTES & TERMS", "الملاحظات والشروط", invoice.getNotes());
+            PdfBillingHelper.addBilingualNotesBox(
+                    document,
+                    "AMOUNT IN WORDS",
+                    "المبلغ كتابةً",
+                    com.backend.finledger.common.pdf.AmountInWords.toWords(invoice.getTotal(), ccy),
+                    com.backend.finledger.common.pdf.AmountInWords.toArabicWords(invoice.getTotal(), ccy),
+                    true
+            );
 
             document.close();
             return baos.toByteArray();
