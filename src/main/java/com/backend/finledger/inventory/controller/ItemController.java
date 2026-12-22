@@ -31,7 +31,7 @@ public class ItemController {
     }
 
     @GetMapping
-    @PreAuthorize("hasAuthority('ITEM_VIEW')")
+    @PreAuthorize("hasAnyAuthority('ITEM_VIEW','REPORT_VIEW','INVOICE_CREATE','BILL_CREATE','QUOTATION_CREATE')")
     public ResponseEntity<PageResponse<ItemDto>> listItems(
             @RequestParam(required = false) ItemType itemType,
             @RequestParam(required = false) Long categoryId,
@@ -57,7 +57,7 @@ public class ItemController {
     }
 
     @GetMapping("/{id}")
-    @PreAuthorize("hasAuthority('ITEM_VIEW')")
+    @PreAuthorize("hasAnyAuthority('ITEM_VIEW','REPORT_VIEW','INVOICE_CREATE','BILL_CREATE','QUOTATION_CREATE')")
     public ResponseEntity<ItemDto> getItem(@PathVariable Long id) {
         return ResponseEntity.ok(itemService.getItemById(id));
     }

@@ -22,13 +22,13 @@ public class CurrencyController {
     }
 
     @GetMapping
-    @PreAuthorize("hasAnyAuthority('SETTINGS_VIEW','SETTINGS_EDIT','CURRENCY_VIEW','CURRENCY_EDIT','INVOICE_CREATE','BILL_CREATE','QUOTATION_CREATE','JOURNAL_CREATE','EXPENSE_CREATE')")
+    @PreAuthorize("hasAnyAuthority('SETTINGS_VIEW','SETTINGS_EDIT','CURRENCY_VIEW','CURRENCY_EDIT','INVOICE_CREATE','BILL_CREATE','QUOTATION_CREATE','JOURNAL_CREATE','EXPENSE_CREATE','RECEIPT_CREATE','PAYMENT_CREATE')")
     public ResponseEntity<List<CurrencyDto>> getAll() {
         return ResponseEntity.ok(currencyService.getAllCurrencies());
     }
 
     @GetMapping("/exchange-rates")
-    @PreAuthorize("hasAnyAuthority('SETTINGS_VIEW','SETTINGS_EDIT','CURRENCY_VIEW','CURRENCY_EDIT','INVOICE_CREATE','BILL_CREATE','QUOTATION_CREATE','JOURNAL_CREATE','EXPENSE_CREATE')")
+    @PreAuthorize("hasAnyAuthority('SETTINGS_VIEW','SETTINGS_EDIT','CURRENCY_VIEW','CURRENCY_EDIT','INVOICE_CREATE','BILL_CREATE','QUOTATION_CREATE','JOURNAL_CREATE','EXPENSE_CREATE','RECEIPT_CREATE','PAYMENT_CREATE')")
     public ResponseEntity<List<ExchangeRateDto>> getExchangeRates() {
         return ResponseEntity.ok(currencyService.getExchangeRates());
     }

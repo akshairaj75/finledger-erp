@@ -22,13 +22,13 @@ public class TaxRateController {
     }
 
     @GetMapping
-    @PreAuthorize("hasAnyAuthority('SETTINGS_VIEW','SETTINGS_EDIT','TAX_RATE_VIEW','TAX_RATE_EDIT','INVOICE_CREATE','BILL_CREATE','QUOTATION_CREATE','EXPENSE_CREATE','EXPENSE_VIEW')")
+    @PreAuthorize("hasAnyAuthority('SETTINGS_VIEW','SETTINGS_EDIT','TAX_RATE_VIEW','TAX_RATE_EDIT','INVOICE_CREATE','BILL_CREATE','QUOTATION_CREATE','EXPENSE_CREATE','EXPENSE_VIEW','ITEM_VIEW','ITEM_CREATE','ITEM_EDIT')")
     public ResponseEntity<List<TaxRateDto>> listTaxRates() {
         return ResponseEntity.ok(taxRateService.getTaxRates());
     }
 
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyAuthority('SETTINGS_VIEW','SETTINGS_EDIT','TAX_RATE_VIEW','TAX_RATE_EDIT','INVOICE_CREATE','BILL_CREATE','QUOTATION_CREATE','EXPENSE_CREATE','EXPENSE_VIEW')")
+    @PreAuthorize("hasAnyAuthority('SETTINGS_VIEW','SETTINGS_EDIT','TAX_RATE_VIEW','TAX_RATE_EDIT','INVOICE_CREATE','BILL_CREATE','QUOTATION_CREATE','EXPENSE_CREATE','EXPENSE_VIEW','ITEM_VIEW','ITEM_CREATE','ITEM_EDIT')")
     public ResponseEntity<TaxRateDto> getTaxRate(@PathVariable Long id) {
         return ResponseEntity.ok(taxRateService.getTaxRateById(id));
     }

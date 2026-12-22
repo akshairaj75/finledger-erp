@@ -22,13 +22,13 @@ public class WarehouseController {
     }
 
     @GetMapping
-    @PreAuthorize("hasAuthority('ITEM_VIEW')")
+    @PreAuthorize("hasAnyAuthority('ITEM_VIEW','REPORT_VIEW','INVOICE_CREATE','BILL_CREATE','SETTINGS_VIEW','SETTINGS_EDIT')")
     public ResponseEntity<List<WarehouseDto>> listWarehouses() {
         return ResponseEntity.ok(warehouseService.getAllWarehouses());
     }
 
     @GetMapping("/{id}")
-    @PreAuthorize("hasAuthority('ITEM_VIEW')")
+    @PreAuthorize("hasAnyAuthority('ITEM_VIEW','REPORT_VIEW','INVOICE_CREATE','BILL_CREATE','SETTINGS_VIEW','SETTINGS_EDIT')")
     public ResponseEntity<WarehouseDto> getWarehouse(@PathVariable Long id) {
         return ResponseEntity.ok(warehouseService.getWarehouseById(id));
     }

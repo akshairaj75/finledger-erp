@@ -213,7 +213,7 @@ public class CompanyOnboardingService {
                 "DASHBOARD_VIEW", "LEAD_VIEW", "LEAD_CREATE", "LEAD_EDIT",
                 "OPPORTUNITY_VIEW", "OPPORTUNITY_CREATE", "OPPORTUNITY_EDIT",
                 "QUOTATION_VIEW", "QUOTATION_CREATE", "QUOTATION_SEND",
-                "CUSTOMER_VIEW", "ITEM_VIEW", "INVOICE_CREATE");
+                "CUSTOMER_VIEW", "ITEM_VIEW", "INVOICE_VIEW", "INVOICE_CREATE");
         roleMap.put("SALES_REP", getOrCreateRole(company.getId(), "SALES_REP", "Sales staff: leads, pipeline, quotes and draft invoices", salesRepPerms));
         Set<Permission> salesMgrPerms = new HashSet<>(salesRepPerms);
         salesMgrPerms.addAll(collectPerms(perms, "CRM_VIEW_ALL", "LEAD_CONVERT", "QUOTATION_CONVERT", "CUSTOMER_CREATE", "CUSTOMER_EDIT", "REPORT_VIEW"));

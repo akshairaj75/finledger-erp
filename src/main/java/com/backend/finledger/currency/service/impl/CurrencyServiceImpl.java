@@ -35,7 +35,7 @@ public class CurrencyServiceImpl implements CurrencyService {
 
     @Override
     @Transactional(readOnly = true)
-    @PreAuthorize("hasAnyAuthority('SETTINGS_VIEW','SETTINGS_EDIT','CURRENCY_VIEW','CURRENCY_EDIT','INVOICE_CREATE','BILL_CREATE','QUOTATION_CREATE','JOURNAL_CREATE','EXPENSE_CREATE')")
+    @PreAuthorize("hasAnyAuthority('SETTINGS_VIEW','SETTINGS_EDIT','CURRENCY_VIEW','CURRENCY_EDIT','INVOICE_CREATE','BILL_CREATE','QUOTATION_CREATE','JOURNAL_CREATE','EXPENSE_CREATE','RECEIPT_CREATE','PAYMENT_CREATE')")
     public List<CurrencyDto> getAllCurrencies() {
         return currencyRepository.findAll().stream()
                 .map(currencyMapper::toDto)
@@ -44,7 +44,7 @@ public class CurrencyServiceImpl implements CurrencyService {
 
     @Override
     @Transactional(readOnly = true)
-    @PreAuthorize("hasAnyAuthority('SETTINGS_VIEW','SETTINGS_EDIT','CURRENCY_VIEW','CURRENCY_EDIT','INVOICE_CREATE','BILL_CREATE','QUOTATION_CREATE','JOURNAL_CREATE','EXPENSE_CREATE')")
+    @PreAuthorize("hasAnyAuthority('SETTINGS_VIEW','SETTINGS_EDIT','CURRENCY_VIEW','CURRENCY_EDIT','INVOICE_CREATE','BILL_CREATE','QUOTATION_CREATE','JOURNAL_CREATE','EXPENSE_CREATE','RECEIPT_CREATE','PAYMENT_CREATE')")
     public List<ExchangeRateDto> getExchangeRates() {
         Long companyId = CurrentUser.getCompanyId();
         return exchangeRateRepository.findByCompanyIdOrderByRateDateDesc(companyId).stream()

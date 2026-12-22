@@ -27,7 +27,7 @@ public class AccountController {
     }
 
     @GetMapping
-    @PreAuthorize("hasAnyAuthority('ACCOUNT_VIEW','JOURNAL_VIEW','JOURNAL_CREATE','INVOICE_CREATE','BILL_CREATE','SETTINGS_VIEW','SETTINGS_EDIT')")
+    @PreAuthorize("hasAnyAuthority('ACCOUNT_VIEW','JOURNAL_VIEW','JOURNAL_CREATE','INVOICE_CREATE','BILL_CREATE','SETTINGS_VIEW','SETTINGS_EDIT','ITEM_VIEW','ITEM_CREATE','ITEM_EDIT','STOCK_ADJUST','CUSTOMER_CREATE','CUSTOMER_EDIT','VENDOR_CREATE','VENDOR_EDIT','REPORT_VIEW')")
     public ResponseEntity<PageResponse<AccountDto>> listAccounts(
             @RequestParam(required = false) AccountType type,
             @RequestParam(required = false) Boolean active,
@@ -37,13 +37,13 @@ public class AccountController {
     }
 
     @GetMapping("/tree")
-    @PreAuthorize("hasAnyAuthority('ACCOUNT_VIEW','JOURNAL_VIEW','JOURNAL_CREATE','INVOICE_CREATE','BILL_CREATE','SETTINGS_VIEW','SETTINGS_EDIT')")
+    @PreAuthorize("hasAnyAuthority('ACCOUNT_VIEW','JOURNAL_VIEW','JOURNAL_CREATE','INVOICE_CREATE','BILL_CREATE','SETTINGS_VIEW','SETTINGS_EDIT','ITEM_VIEW','ITEM_CREATE','ITEM_EDIT','STOCK_ADJUST','CUSTOMER_CREATE','CUSTOMER_EDIT','VENDOR_CREATE','VENDOR_EDIT','REPORT_VIEW')")
     public ResponseEntity<List<AccountNodeDto>> getTree() {
         return ResponseEntity.ok(accountService.getAccountsTree());
     }
 
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyAuthority('ACCOUNT_VIEW','JOURNAL_VIEW','JOURNAL_CREATE','INVOICE_CREATE','BILL_CREATE','SETTINGS_VIEW','SETTINGS_EDIT')")
+    @PreAuthorize("hasAnyAuthority('ACCOUNT_VIEW','JOURNAL_VIEW','JOURNAL_CREATE','INVOICE_CREATE','BILL_CREATE','SETTINGS_VIEW','SETTINGS_EDIT','ITEM_VIEW','ITEM_CREATE','ITEM_EDIT','STOCK_ADJUST','CUSTOMER_CREATE','CUSTOMER_EDIT','VENDOR_CREATE','VENDOR_EDIT','REPORT_VIEW')")
     public ResponseEntity<AccountDto> getAccount(@PathVariable Long id) {
         return ResponseEntity.ok(accountService.getAccountById(id));
     }
