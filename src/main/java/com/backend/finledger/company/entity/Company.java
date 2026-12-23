@@ -22,6 +22,9 @@ public class Company extends BaseEntity {
     @Column(name = "legal_name", length = 200, nullable = false)
     private String legalName;
 
+    @Column(name = "legal_name_ar", length = 200)
+    private String legalNameAr;
+
     @Column(name = "trn", length = 20)
     private String trn;
 
@@ -36,6 +39,9 @@ public class Company extends BaseEntity {
 
     @Column(name = "address", length = 500)
     private String address;
+
+    @Column(name = "address_ar", length = 500)
+    private String addressAr;
 
     @Column(name = "email", length = 150)
     private String email;
@@ -96,6 +102,14 @@ public class Company extends BaseEntity {
         this.legalName = legalName;
     }
 
+    public String getLegalNameAr() {
+        return legalNameAr;
+    }
+
+    public void setLegalNameAr(String legalNameAr) {
+        this.legalNameAr = legalNameAr;
+    }
+
     public String getTrn() {
         return trn;
     }
@@ -134,6 +148,14 @@ public class Company extends BaseEntity {
 
     public void setAddress(String address) {
         this.address = address;
+    }
+
+    public String getAddressAr() {
+        return addressAr;
+    }
+
+    public void setAddressAr(String addressAr) {
+        this.addressAr = addressAr;
     }
 
     public String getEmail() {

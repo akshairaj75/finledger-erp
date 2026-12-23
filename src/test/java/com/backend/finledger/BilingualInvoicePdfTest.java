@@ -90,6 +90,11 @@ class BilingualInvoicePdfTest {
         Company company = new Company();
         company.setId(1L);
         company.setLegalName("Saudi Trading Co.");
+        company.setLegalNameAr("شركة التجارة السعودية");
+        company.setAddress("Olaya District, Riyadh, Saudi Arabia");
+        company.setAddressAr("حي العليا، الرياض، المملكة العربية السعودية");
+        company.setEmail("info@sauditrading.sa");
+        company.setPhone("+966 11 000 0000");
         company.setTrn("300000000000003");
         company.setBaseCurrency("SAR");
 

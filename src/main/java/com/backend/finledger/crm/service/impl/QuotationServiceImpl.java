@@ -497,19 +497,22 @@ public class QuotationServiceImpl implements QuotationService {
         String customerTrn = null;
         String customerEmail = null;
         String customerAddress = null;
+        String customerPhone = null;
         if (quotation.getCustomerId() != null) {
             Customer cust = customerRepository.findByCompanyIdAndId(companyId, quotation.getCustomerId()).orElse(null);
             if (cust != null) {
-                customerName = cust.getName();
+                customerName = cust.getName() + (cust.getCode() != null ? " (" + cust.getCode() + ")" : "");
                 customerTrn = cust.getTrn();
                 customerEmail = cust.getEmail();
                 customerAddress = cust.getBillingAddress();
+                customerPhone = cust.getPhone();
             }
         } else if (quotation.getLeadId() != null) {
             Lead lead = leadRepository.findByCompanyIdAndId(companyId, quotation.getLeadId()).orElse(null);
             if (lead != null) {
                 customerName = lead.getCompanyName() != null ? lead.getCompanyName() : lead.getContactName();
                 customerEmail = lead.getEmail();
+                customerPhone = lead.getPhone();
             }
         }
 
@@ -520,56 +523,102 @@ public class QuotationServiceImpl implements QuotationService {
                     company.getLegalName(), "PRICE QUOTATION #" + quotation.getQuotationNo()));
             document.open();
 
-            PdfBrandingHeaderBuilder.addDocumentHeader(
+            PdfBrandingHeaderBuilder.addCenteredLogoHeader(
                     document,
                     company,
-                    fileStorageService,
-                    "PRICE QUOTATION",
-                    "# " + quotation.getQuotationNo(),
-                    quotation.getStatus().name()
+                    fileStorageService
             );
 
-            List<String[]> quotedToRows = new ArrayList<>();
-            quotedToRows.add(new String[]{null, customerName});
+            PdfBillingHelper.addBilingualTitleBanner(document, "PRICE QUOTATION", quotation.getQuotationNo(), "عرض سعر");
+
+            List<PdfBillingHelper.BilingualMetaRow> quotedToRows = new ArrayList<>();
+            quotedToRows.add(new PdfBillingHelper.BilingualMetaRow("Customer", "العميل", customerName));
             if (customerTrn != null && !customerTrn.isBlank()) {
-                quotedToRows.add(new String[]{"TRN", customerTrn});
+                quotedToRows.add(new PdfBillingHelper.BilingualMetaRow("VAT Number", "الرقم الضريبي", customerTrn));
             }
             if (customerAddress != null && !customerAddress.isBlank()) {
-                quotedToRows.add(new String[]{customerAddress});
+                quotedToRows.add(new PdfBillingHelper.BilingualMetaRow("Address", "العنوان", customerAddress));
             }
             if (customerEmail != null && !customerEmail.isBlank()) {
-                quotedToRows.add(new String[]{"Email", customerEmail});
+                quotedToRows.add(new PdfBillingHelper.BilingualMetaRow("Email", "البريد الإلكتروني", customerEmail));
+            }
+            if (customerPhone != null && !customerPhone.isBlank()) {
+                quotedToRows.add(new PdfBillingHelper.BilingualMetaRow("Phone", "الهاتف", customerPhone));
             }
 
-            List<String[]> metaRows = List.of(
-                    new String[]{"Quote Date", FinLedgerPdfTheme.fmtDate(quotation.getQuoteDate())},
-                    new String[]{"Valid Until", FinLedgerPdfTheme.fmtDate(quotation.getValidUntil())},
-                    new String[]{"Currency", quotation.getCurrencyCode()},
-                    new String[]{"Status", quotation.getStatus().name()}
+            List<PdfBillingHelper.BilingualMetaRow> metaRows = List.of(
+                    new PdfBillingHelper.BilingualMetaRow("Quote Date", "تاريخ العرض", FinLedgerPdfTheme.fmtDate(quotation.getQuoteDate())),
+                    new PdfBillingHelper.BilingualMetaRow("Valid Until", "صالح حتى", FinLedgerPdfTheme.fmtDate(quotation.getValidUntil())),
+                    new PdfBillingHelper.BilingualMetaRow("Currency", "العملة", quotation.getCurrencyCode()),
+                    new PdfBillingHelper.BilingualMetaRow("Status", "الحالة", quotation.getStatus().name())
             );
-            PdfBillingHelper.addTwoColumnMetaCards(document, "QUOTED TO", quotedToRows, "QUOTATION DETAILS", metaRows);
+            PdfBillingHelper.addBilingualTwoColumnMetaCards(
+                    document, "QUOTED TO", "عرض سعر إلى", quotedToRows, "QUOTATION DETAILS", "تفاصيل عرض السعر", metaRows);
 
-            PdfPTable table = new PdfPTable(6);
+            PdfPTable table = new PdfPTable(9);
             table.setWidthPercentage(100);
-            table.setWidths(new float[]{7f, 41f, 11f, 14f, 11f, 16f});
+            table.setWidths(new float[]{4f, 20f, 17f, 7f, 10f, 7f, 8f, 11f, 16f});
             table.setHeaderRows(1);
 
-            PdfBillingHelper.addLineTableHeaders(
+            PdfBillingHelper.addZatcaLineTableHeaders(
                     table,
-                    new String[]{"#", "Description", "Qty", "Unit Price", "Disc %", "Total (" + quotation.getCurrencyCode() + ")"},
-                    new int[]{Element.ALIGN_CENTER, Element.ALIGN_LEFT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT}
+                    new String[]{"#", "ITEM", "DESCRIPTION", "QTY", "UNIT PRICE", "DISC %", "VAT %", "VAT", "TOTAL (" + quotation.getCurrencyCode() + ")"},
+                    new String[]{"", "الصنف", "الوصف", "الكمية", "سعر الوحدة", "الخصم", "نسبة الضريبة", "قيمة الضريبة", "المجموع بدون ضريبة"},
+                    new int[]{Element.ALIGN_CENTER, Element.ALIGN_LEFT, Element.ALIGN_LEFT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT}
             );
 
+            java.util.Map<Long, BigDecimal> taxRateCache = new java.util.HashMap<>();
+            java.util.Set<BigDecimal> distinctPositiveRates = new java.util.LinkedHashSet<>();
+            int rowIdx = 0;
             for (QuotationLine line : quotation.getLines()) {
-                table.addCell(PdfBillingHelper.lineBodyCell(String.valueOf(line.getLineNo()), FinLedgerPdfTheme.FONT_META, Element.ALIGN_CENTER));
-                table.addCell(PdfBillingHelper.lineBodyCell(line.getDescription(), FinLedgerPdfTheme.FONT_BODY, Element.ALIGN_LEFT));
-                table.addCell(PdfBillingHelper.lineBodyCell(FinLedgerPdfTheme.fmtQty(line.getQuantity()), FinLedgerPdfTheme.FONT_BODY, Element.ALIGN_RIGHT));
-                table.addCell(PdfBillingHelper.lineBodyCell(FinLedgerPdfTheme.fmtMoney(line.getUnitPrice()), FinLedgerPdfTheme.FONT_BODY, Element.ALIGN_RIGHT));
-                table.addCell(PdfBillingHelper.lineBodyCell(
-                        line.getDiscountPct() != null && line.getDiscountPct().compareTo(BigDecimal.ZERO) > 0
-                                ? FinLedgerPdfTheme.fmtQty(line.getDiscountPct()) + "%" : "-",
-                        FinLedgerPdfTheme.FONT_BODY, Element.ALIGN_RIGHT));
-                table.addCell(PdfBillingHelper.lineBodyCell(FinLedgerPdfTheme.fmtMoney(line.getLineTotal()), FinLedgerPdfTheme.FONT_BODY_BOLD, Element.ALIGN_RIGHT));
+                boolean shaded = (rowIdx++ % 2 == 1);
+                String itemNameEn = null;
+                String itemNameAr = null;
+                if (line.getItemId() != null) {
+                    Item item = itemRepository.findByCompanyIdAndId(companyId, line.getItemId()).orElse(null);
+                    if (item != null) {
+                        itemNameEn = item.getName();
+                        itemNameAr = item.getNameAr();
+                    }
+                }
+                if (itemNameEn == null || itemNameEn.isBlank()) {
+                    itemNameEn = line.getDescription();
+                }
+
+                table.addCell(PdfBillingHelper.zatcaGridBodyCell(String.valueOf(line.getLineNo()), FinLedgerPdfTheme.FONT_META, Element.ALIGN_CENTER, shaded));
+                table.addCell(PdfBillingHelper.zatcaBilingualItemCell(itemNameEn, itemNameAr, shaded));
+                table.addCell(PdfBillingHelper.zatcaGridBodyCell(line.getDescription(), FinLedgerPdfTheme.FONT_BODY, Element.ALIGN_LEFT, shaded));
+                table.addCell(PdfBillingHelper.zatcaGridBodyCell(FinLedgerPdfTheme.fmtQty(line.getQuantity()), FinLedgerPdfTheme.FONT_BODY, Element.ALIGN_RIGHT, shaded));
+                table.addCell(PdfBillingHelper.zatcaGridBodyCell(FinLedgerPdfTheme.fmtMoney(line.getUnitPrice()), FinLedgerPdfTheme.FONT_BODY, Element.ALIGN_RIGHT, shaded));
+                BigDecimal discPct = line.getDiscountPct() != null ? line.getDiscountPct() : BigDecimal.ZERO;
+                table.addCell(PdfBillingHelper.zatcaGridBodyCell(
+                        FinLedgerPdfTheme.fmtQty(discPct) + "%",
+                        FinLedgerPdfTheme.FONT_BODY, Element.ALIGN_RIGHT, shaded));
+
+                BigDecimal vatRatePct = BigDecimal.ZERO;
+                if (line.getTaxRateId() != null) {
+                    vatRatePct = taxRateCache.computeIfAbsent(line.getTaxRateId(), trId ->
+                            taxRateRepository.findByCompanyIdAndId(companyId, trId)
+                                    .map(TaxRate::getRate)
+                                    .orElse(BigDecimal.ZERO));
+                }
+                if (vatRatePct.compareTo(BigDecimal.ZERO) > 0) {
+                    distinctPositiveRates.add(vatRatePct.stripTrailingZeros());
+                }
+                table.addCell(PdfBillingHelper.zatcaGridBodyCell(
+                        FinLedgerPdfTheme.fmtQty(vatRatePct) + "%",
+                        FinLedgerPdfTheme.FONT_BODY, Element.ALIGN_RIGHT, shaded));
+
+                TaxCalculator.CalculatedLine calc = taxCalculator.calculateLine(
+                        line.getQuantity(),
+                        line.getUnitPrice(),
+                        line.getDiscountPct(),
+                        vatRatePct
+                );
+                BigDecimal lineTax = calc.taxAmount();
+                BigDecimal lineExclVat = calc.netAmount();
+                table.addCell(PdfBillingHelper.zatcaGridBodyCell(FinLedgerPdfTheme.fmtMoney(lineTax), FinLedgerPdfTheme.FONT_BODY, Element.ALIGN_RIGHT, shaded));
+                table.addCell(PdfBillingHelper.zatcaGridBodyCell(FinLedgerPdfTheme.fmtMoney(lineExclVat), FinLedgerPdfTheme.FONT_BODY_BOLD, Element.ALIGN_RIGHT, shaded));
             }
             document.add(table);
 
@@ -577,17 +626,29 @@ public class QuotationServiceImpl implements QuotationService {
             BigDecimal grossSubtotal = quotation.getSubtotal() != null ? quotation.getSubtotal() : BigDecimal.ZERO;
             BigDecimal taxTotal = quotation.getTaxTotal() != null ? quotation.getTaxTotal() : BigDecimal.ZERO;
             BigDecimal grandTotal = quotation.getTotal() != null ? quotation.getTotal() : BigDecimal.ZERO;
-            // Derive discount from grossSubtotal + taxTotal - grandTotal (Quotation entity stores gross subtotal)
             BigDecimal discountTotal = grossSubtotal.add(taxTotal).subtract(grandTotal);
+            BigDecimal netSubtotal = grandTotal.subtract(taxTotal);
 
-            List<PdfBillingHelper.TotalsRow> totalRows = new ArrayList<>();
-            totalRows.add(new PdfBillingHelper.TotalsRow("Subtotal", FinLedgerPdfTheme.fmtMoney(grossSubtotal) + " " + ccy, false, false));
+            String vatSummaryEn = distinctPositiveRates.size() == 1
+                    ? "VAT (" + FinLedgerPdfTheme.fmtQty(distinctPositiveRates.iterator().next()) + "%)"
+                    : "VAT Amount";
+            List<PdfBillingHelper.BilingualTotalsRow> totalRows = new ArrayList<>();
+            totalRows.add(new PdfBillingHelper.BilingualTotalsRow("Subtotal (Excl. VAT)", "المجموع الفرعي بدون ضريبة", FinLedgerPdfTheme.fmtMoney(netSubtotal) + " " + ccy, false, false));
             if (discountTotal.compareTo(new BigDecimal("0.005")) > 0) {
-                totalRows.add(new PdfBillingHelper.TotalsRow("Discount", "-" + FinLedgerPdfTheme.fmtMoney(discountTotal) + " " + ccy, false, false));
+                totalRows.add(new PdfBillingHelper.BilingualTotalsRow("Discount", "الخصم", "-" + FinLedgerPdfTheme.fmtMoney(discountTotal) + " " + ccy, false, false));
             }
-            totalRows.add(new PdfBillingHelper.TotalsRow("VAT Total", FinLedgerPdfTheme.fmtMoney(taxTotal) + " " + ccy, false, false));
-            totalRows.add(new PdfBillingHelper.TotalsRow("Grand Total", FinLedgerPdfTheme.fmtMoney(grandTotal) + " " + ccy, true, true));
-            PdfBillingHelper.addTotalsCard(document, totalRows);
+            totalRows.add(new PdfBillingHelper.BilingualTotalsRow(vatSummaryEn, "قيمة الضريبة", FinLedgerPdfTheme.fmtMoney(taxTotal) + " " + ccy, false, false));
+            totalRows.add(new PdfBillingHelper.BilingualTotalsRow("Grand Total (Incl. VAT)", "المجموع شامل الضريبة", FinLedgerPdfTheme.fmtMoney(grandTotal) + " " + ccy, true, true));
+            PdfBillingHelper.addBilingualTotalsCard(document, totalRows);
+
+            PdfBillingHelper.addBilingualNotesBox(
+                    document,
+                    "AMOUNT IN WORDS",
+                    "المبلغ كتابةً",
+                    com.backend.finledger.common.pdf.AmountInWords.toWords(grandTotal, ccy),
+                    com.backend.finledger.common.pdf.AmountInWords.toArabicWords(grandTotal, ccy),
+                    true
+            );
 
             document.close();
             return baos.toByteArray();

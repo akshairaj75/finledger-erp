@@ -299,8 +299,8 @@ public class CompanyOnboardingService {
         Long vatOutputId = accountRepository.findByCompanyIdAndCode(company.getId(), "2200").map(Account::getId).orElse(null);
         Long vatInputId = accountRepository.findByCompanyIdAndCode(company.getId(), "1400").map(Account::getId).orElse(null);
         List<TaxRate> defaults = List.of(
-                new TaxRate(company.getId(), "VAT5", "UAE Standard VAT 5%", new BigDecimal("5.0000"), TaxType.STANDARD),
                 new TaxRate(company.getId(), "VAT15", "KSA Standard VAT 15%", new BigDecimal("15.0000"), TaxType.STANDARD),
+                new TaxRate(company.getId(), "VAT5", "UAE Standard VAT 5%", new BigDecimal("5.0000"), TaxType.STANDARD),
                 new TaxRate(company.getId(), "ZR", "Zero-Rated 0%", new BigDecimal("0.0000"), TaxType.ZERO),
                 new TaxRate(company.getId(), "EX", "Exempt 0%", new BigDecimal("0.0000"), TaxType.EXEMPT)
         );

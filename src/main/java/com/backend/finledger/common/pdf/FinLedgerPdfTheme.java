@@ -83,6 +83,7 @@ public final class FinLedgerPdfTheme {
     private static final BaseFont AR_BOLD_BASE    = loadArabicBaseFont("/fonts/Amiri-Bold.ttf");
 
     public static final Font FONT_AR_TITLE      = arabicFont(AR_BOLD_BASE, 14f, TEXT_PRIMARY, Font.BOLD);
+    public static final Font FONT_AR_COMPANY    = arabicFont(AR_BOLD_BASE, 12f, TEXT_PRIMARY, Font.BOLD);
     public static final Font FONT_AR_CARD_LABEL = arabicFont(AR_BOLD_BASE, 8.5f, TEXT_MUTED, Font.BOLD);
     public static final Font FONT_AR_TH         = arabicFont(AR_BOLD_BASE, 8.5f, TEXT_LABEL, Font.BOLD);
     public static final Font FONT_AR_TH_WHITE   = arabicFont(AR_BOLD_BASE, 8.5f, TEXT_WHITE, Font.BOLD);

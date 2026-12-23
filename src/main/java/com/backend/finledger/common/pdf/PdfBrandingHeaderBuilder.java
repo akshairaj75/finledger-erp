@@ -151,6 +151,7 @@ public final class PdfBrandingHeaderBuilder {
             header.addCell(centerCell);
 
             PdfPCell rightCell = createHeaderBandCell(6f, 0f, Element.ALIGN_RIGHT, Element.ALIGN_TOP);
+            addCompanyArabicDetails(rightCell, company);
             header.addCell(rightCell);
 
             document.add(header);
@@ -205,6 +206,55 @@ public final class PdfBrandingHeaderBuilder {
             p.setLeading(11f);
             cell.addElement(p);
         }
+    }
+
+    private static void addCompanyArabicDetails(PdfPCell cell, Company company) {
+        if (company == null) return;
+        boolean hasLegalAr = company.getLegalNameAr() != null && !company.getLegalNameAr().isBlank();
+        boolean hasAddrAr = company.getAddressAr() != null && !company.getAddressAr().isBlank();
+        if (!hasLegalAr && !hasAddrAr) return;
+
+        if (hasLegalAr) {
+            PdfPTable nameTbl = rtlLine(company.getLegalNameAr().trim(), FinLedgerPdfTheme.FONT_AR_COMPANY, 14f, 4f);
+            cell.addElement(nameTbl);
+        }
+
+        if (company.getTrn() != null && !company.getTrn().isBlank()) {
+            cell.addElement(rtlLine("الرقم الضريبي: " + company.getTrn().trim(), FinLedgerPdfTheme.FONT_AR_META, 12f, 2f));
+        }
+
+        if (hasAddrAr) {
+            for (String line : company.getAddressAr().trim().split("\\r?\\n")) {
+                String trimmed = line.trim();
+                if (!trimmed.isEmpty()) {
+                    cell.addElement(rtlLine(trimmed, FinLedgerPdfTheme.FONT_AR_META, 12f, 2f));
+                }
+            }
+        }
+
+        StringBuilder contact = new StringBuilder();
+        if (company.getEmail() != null && !company.getEmail().isBlank()) {
+            contact.append(company.getEmail());
+        }
+        if (company.getPhone() != null && !company.getPhone().isBlank()) {
+            if (!contact.isEmpty()) contact.append("  •  ");
+            contact.append(company.getPhone());
+        }
+        if (!contact.isEmpty()) {
+            Paragraph p = new Paragraph(contact.toString(), FinLedgerPdfTheme.FONT_META);
+            p.setAlignment(Element.ALIGN_RIGHT);
+            p.setLeading(12f);
+            p.setSpacingBefore(1f);
+            cell.addElement(p);
+        }
+    }
+
+    private static PdfPTable rtlLine(String text, com.lowagie.text.Font font, float leading, float spacingAfter) {
+        PdfPTable t = PdfBillingHelper.rtlBlock(text, font, Element.ALIGN_RIGHT);
+        PdfPCell c = t.getRow(0).getCells()[0];
+        c.setLeading(leading, 0f);
+        t.setSpacingAfter(spacingAfter);
+        return t;
     }
 
     private static Image loadCompanyLogo(Company company, FileStorageService fileStorageService) {

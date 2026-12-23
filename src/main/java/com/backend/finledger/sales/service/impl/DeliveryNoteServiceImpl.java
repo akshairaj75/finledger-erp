@@ -679,54 +679,70 @@ public class DeliveryNoteServiceImpl implements DeliveryNoteService {
                     company.getLegalName(), "DELIVERY NOTE #" + dn.getDeliveryNo()));
             document.open();
 
-            PdfBrandingHeaderBuilder.addDocumentHeader(
+            PdfBrandingHeaderBuilder.addCenteredLogoHeader(
                     document,
                     company,
-                    fileStorageService,
-                    "DELIVERY NOTE",
-                    "# " + dn.getDeliveryNo(),
-                    dn.getStatus().name()
+                    fileStorageService
             );
 
-            List<String[]> deliverToRows = new ArrayList<>();
-            deliverToRows.add(new String[]{null, customer != null ? customer.getName() : "#" + dn.getCustomerId()});
-            if (dn.getShippingAddress() != null && !dn.getShippingAddress().isBlank()) {
-                deliverToRows.add(new String[]{"Address", dn.getShippingAddress()});
+            PdfBillingHelper.addBilingualTitleBanner(document, "DELIVERY NOTE", dn.getDeliveryNo(), "إشعار تسليم");
+
+            String customerDisplay = customer != null
+                    ? customer.getName() + (customer.getCode() != null ? " (" + customer.getCode() + ")" : "")
+                    : "#" + dn.getCustomerId();
+            List<PdfBillingHelper.BilingualMetaRow> deliverToRows = new ArrayList<>();
+            deliverToRows.add(new PdfBillingHelper.BilingualMetaRow("Customer", "العميل", customerDisplay));
+            if (customer != null && customer.getTrn() != null && !customer.getTrn().isBlank()) {
+                deliverToRows.add(new PdfBillingHelper.BilingualMetaRow("VAT Number", "الرقم الضريبي", customer.getTrn()));
+            }
+            String shipAddr = (dn.getShippingAddress() != null && !dn.getShippingAddress().isBlank())
+                    ? dn.getShippingAddress()
+                    : (customer != null ? customer.getBillingAddress() : null);
+            if (shipAddr != null && !shipAddr.isBlank()) {
+                deliverToRows.add(new PdfBillingHelper.BilingualMetaRow("Address", "العنوان", shipAddr));
+            }
+            if (customer != null && customer.getPhone() != null && !customer.getPhone().isBlank()) {
+                deliverToRows.add(new PdfBillingHelper.BilingualMetaRow("Phone", "الهاتف", customer.getPhone()));
             }
 
-            List<String[]> metaRows = List.of(
-                    new String[]{"Delivery Date", FinLedgerPdfTheme.fmtDate(dn.getDeliveryDate())},
-                    new String[]{"Status", dn.getStatus().name()},
-                    new String[]{"Driver", dn.getDriverName() != null ? dn.getDriverName() : "-"},
-                    new String[]{"Vehicle #", dn.getVehicleNo() != null ? dn.getVehicleNo() : "-"}
+            List<PdfBillingHelper.BilingualMetaRow> metaRows = List.of(
+                    new PdfBillingHelper.BilingualMetaRow("Delivery Date", "تاريخ التسليم", FinLedgerPdfTheme.fmtDate(dn.getDeliveryDate())),
+                    new PdfBillingHelper.BilingualMetaRow("Status", "الحالة", dn.getStatus().name()),
+                    new PdfBillingHelper.BilingualMetaRow("Driver", "السائق", dn.getDriverName() != null && !dn.getDriverName().isBlank() ? dn.getDriverName() : "-"),
+                    new PdfBillingHelper.BilingualMetaRow("Vehicle #", "رقم المركبة", dn.getVehicleNo() != null && !dn.getVehicleNo().isBlank() ? dn.getVehicleNo() : "-")
             );
-            PdfBillingHelper.addTwoColumnMetaCards(document, "DELIVER TO", deliverToRows, "DELIVERY DETAILS", metaRows);
+            PdfBillingHelper.addBilingualTwoColumnMetaCards(
+                    document, "DELIVER TO", "التسليم إلى", deliverToRows, "DELIVERY DETAILS", "تفاصيل التسليم", metaRows);
 
-            PdfPTable table = new PdfPTable(4);
+            PdfPTable table = new PdfPTable(5);
             table.setWidthPercentage(100);
-            table.setWidths(new float[]{8f, 20f, 52f, 20f});
+            table.setWidths(new float[]{5f, 15f, 28f, 34f, 18f});
             table.setHeaderRows(1);
-            PdfBillingHelper.addLineTableHeaders(
+            PdfBillingHelper.addZatcaLineTableHeaders(
                     table,
-                    new String[]{"#", "SKU", "Item / Description", "Delivered Qty"},
-                    new int[]{Element.ALIGN_CENTER, Element.ALIGN_LEFT, Element.ALIGN_LEFT, Element.ALIGN_RIGHT}
+                    new String[]{"#", "SKU", "ITEM", "DESCRIPTION", "DELIVERED QTY"},
+                    new String[]{"", "رمز الصنف", "الصنف", "الوصف", "الكمية المسلمة"},
+                    new int[]{Element.ALIGN_CENTER, Element.ALIGN_LEFT, Element.ALIGN_LEFT, Element.ALIGN_LEFT, Element.ALIGN_RIGHT}
             );
+            int rowIdx = 0;
             for (DeliveryNoteLine line : dn.getLines()) {
+                boolean shaded = (rowIdx++ % 2 == 1);
                 Item item = line.getItemId() != null ? itemRepository.findByCompanyIdAndId(companyId, line.getItemId()).orElse(null) : null;
-                table.addCell(PdfBillingHelper.lineBodyCell(String.valueOf(line.getLineNo()), FinLedgerPdfTheme.FONT_META, Element.ALIGN_CENTER));
-                table.addCell(PdfBillingHelper.lineBodyCell(item != null ? item.getSku() : "-", FinLedgerPdfTheme.FONT_BODY, Element.ALIGN_LEFT));
-                table.addCell(PdfBillingHelper.lineBodyCell(line.getDescription(), FinLedgerPdfTheme.FONT_BODY, Element.ALIGN_LEFT));
-                table.addCell(PdfBillingHelper.lineBodyCell(
-                        FinLedgerPdfTheme.fmtQty(line.getQuantity()) + (item != null ? " " + item.getUnit() : ""),
-                        FinLedgerPdfTheme.FONT_BODY_BOLD, Element.ALIGN_RIGHT));
+                String itemNameEn = item != null && item.getName() != null && !item.getName().isBlank()
+                        ? item.getName()
+                        : line.getDescription();
+                String itemNameAr = item != null ? item.getNameAr() : null;
+                table.addCell(PdfBillingHelper.zatcaGridBodyCell(String.valueOf(line.getLineNo()), FinLedgerPdfTheme.FONT_META, Element.ALIGN_CENTER, shaded));
+                table.addCell(PdfBillingHelper.zatcaGridBodyCell(item != null ? item.getSku() : "-", FinLedgerPdfTheme.FONT_BODY, Element.ALIGN_LEFT, shaded));
+                table.addCell(PdfBillingHelper.zatcaBilingualItemCell(itemNameEn, itemNameAr, shaded));
+                table.addCell(PdfBillingHelper.zatcaGridBodyCell(line.getDescription(), FinLedgerPdfTheme.FONT_BODY, Element.ALIGN_LEFT, shaded));
+                table.addCell(PdfBillingHelper.zatcaGridBodyCell(
+                        FinLedgerPdfTheme.fmtQty(line.getQuantity()) + (item != null && item.getUnit() != null ? " " + item.getUnit() : ""),
+                        FinLedgerPdfTheme.FONT_BODY_BOLD, Element.ALIGN_RIGHT, shaded));
             }
             document.add(table);
 
-            if (dn.getNotes() != null && !dn.getNotes().isBlank()) {
-                Paragraph p = new Paragraph("Notes: " + dn.getNotes(), FinLedgerPdfTheme.FONT_BODY);
-                p.setSpacingBefore(12f);
-                document.add(p);
-            }
+            PdfBillingHelper.addBilingualNotesBox(document, "NOTES", "الملاحظات", dn.getNotes());
 
             document.close();
             return baos.toByteArray();
