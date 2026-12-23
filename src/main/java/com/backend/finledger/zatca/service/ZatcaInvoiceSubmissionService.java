@@ -20,6 +20,7 @@ import com.backend.finledger.zatca.entity.ZatcaStatus;
 import com.backend.finledger.zatca.qr.ZatcaTlvQrGenerator;
 import com.backend.finledger.zatca.repository.ZatcaConfigRepository;
 import com.backend.finledger.zatca.signing.ZatcaXmlSigner;
+import com.backend.finledger.zatca.validation.ZatcaValidator;
 import com.backend.finledger.zatca.xml.ZatcaUblXmlBuilder;
 
 import org.springframework.stereotype.Service;
@@ -106,8 +107,6 @@ public class ZatcaInvoiceSubmissionService {
             return invoice;
         }
 
-        validateLineDescriptions(invoice);
-
         if (invoice.getDocType() == com.backend.finledger.sales.entity.InvoiceDocType.CREDIT_NOTE
                 && (invoice.getOriginalInvoiceNo() == null || invoice.getOriginalInvoiceNo().isBlank())) {
             throw new BusinessException("ZATCA_BILLING_REF_REQUIRED",
@@ -130,10 +129,7 @@ public class ZatcaInvoiceSubmissionService {
                 .orElseThrow(() -> new BusinessException("CUSTOMER_NOT_FOUND", "Customer not found"));
 
         boolean isStandardB2B = ZatcaUblXmlBuilder.resolveIsStandardB2B(invoice, customer);
-        if (isStandardB2B && (customer.getTrn() == null || customer.getTrn().isBlank())) {
-            throw new BusinessException("ZATCA_TRN_REQUIRED",
-                    "Standard (B2B) tax invoice requires the customer to have a TRN / Tax ID.");
-        }
+        ZatcaValidator.validateInvoiceForZatca(invoice, company, customer);
 
         if (invoice.getZatcaUuid() == null || invoice.getZatcaUuid().isBlank()) {
             invoice.setZatcaUuid(UUID.randomUUID().toString());
@@ -166,9 +162,7 @@ public class ZatcaInvoiceSubmissionService {
         String timestampIso = ZatcaUblXmlBuilder.extractIssueTimestamp(rawXml);
         byte[] pubKeyBytes = prodCert.getPublicKey().getEncoded();
         byte[] caSigBytes = prodCert.getSignature();
-        String sellerVat = (company.getTrn() != null && !company.getTrn().isBlank())
-                ? company.getTrn().trim()
-                : ZatcaUblXmlBuilder.DEFAULT_SANDBOX_TRN;
+        String sellerVat = company.getTrn().trim();
 
         String localQr = qrGenerator.generateQrBase64(new ZatcaTlvQrGenerator.TlvQrInput(
                 company.getLegalName(),
@@ -295,23 +289,5 @@ public class ZatcaInvoiceSubmissionService {
 
     private static String scale2(BigDecimal val) {
         return (val != null ? val : BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP).toPlainString();
-    }
-
-    private static void validateLineDescriptions(Invoice invoice) {
-        if (invoice.getLines() == null || invoice.getLines().isEmpty()) {
-            return;
-        }
-        int idx = 1;
-        for (var line : invoice.getLines()) {
-            String desc = line.getDescription() != null ? line.getDescription().trim() : "";
-            if (desc.length() < 3 || desc.length() > 1000) {
-                int lineNo = line.getLineNo() != null ? line.getLineNo() : idx;
-                throw new BusinessException("ZATCA_INVALID_LINE_DESCRIPTION",
-                        "ZATCA BR-KSA-F-06-C19: Line #" + lineNo
-                                + " item description/name must be between 3 and 1000 characters (got "
-                                + desc.length() + ").");
-            }
-            idx++;
-        }
     }
 }

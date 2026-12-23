@@ -218,10 +218,8 @@ public class ZatcaOnboardingService {
                 byte[] caSigBytes = cert != null ? cert.getSignature() : new byte[0];
 
                 String qrBase64 = qrGenerator.generateQrBase64(new ZatcaTlvQrGenerator.TlvQrInput(
-                        company.getLegalName(),
-                        company.getTrn() != null && !company.getTrn().isBlank()
-                                ? company.getTrn().trim()
-                                : ZatcaUblXmlBuilder.DEFAULT_SANDBOX_TRN,
+                        company.getLegalName().trim(),
+                        company.getTrn().trim(),
                         timestampIso,
                         "115.00",
                         "15.00",

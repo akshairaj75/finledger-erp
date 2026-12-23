@@ -58,6 +58,9 @@ import com.backend.finledger.security.CurrentUser;
 import com.backend.finledger.tax.entity.TaxRate;
 import com.backend.finledger.tax.repository.TaxRateRepository;
 import com.backend.finledger.tax.service.TaxCalculator;
+import com.backend.finledger.zatca.entity.ZatcaStatus;
+import com.backend.finledger.zatca.repository.ZatcaConfigRepository;
+import com.backend.finledger.zatca.validation.ZatcaValidator;
 import com.google.zxing.BarcodeFormat;
 import com.google.zxing.client.j2se.MatrixToImageWriter;
 import com.google.zxing.common.BitMatrix;
@@ -128,6 +131,13 @@ public class InvoiceServiceImpl implements InvoiceService {
 
     @Autowired(required = false)
     private DeliveryNoteRepository deliveryNoteRepository;
+
+    @Autowired(required = false)
+    private ZatcaConfigRepository zatcaConfigRepository;
+
+    public void setZatcaConfigRepository(ZatcaConfigRepository zatcaConfigRepository) {
+        this.zatcaConfigRepository = zatcaConfigRepository;
+    }
 
     public void setDeliveryNoteRepository(DeliveryNoteRepository deliveryNoteRepository) {
         this.deliveryNoteRepository = deliveryNoteRepository;
@@ -418,6 +428,17 @@ public class InvoiceServiceImpl implements InvoiceService {
 
         Customer customer = customerRepository.findByCompanyIdAndId(companyId, invoice.getCustomerId())
                 .orElseThrow(() -> new BusinessException("CUSTOMER_NOT_FOUND", "Customer not found for id: " + invoice.getCustomerId()));
+
+        if (zatcaConfigRepository != null) {
+            boolean zatcaOnboarded = zatcaConfigRepository.findByCompanyId(companyId)
+                    .map(cfg -> cfg.getProductionCsid() != null && !cfg.getProductionCsid().isBlank())
+                    .orElse(false);
+            if (zatcaOnboarded) {
+                Company company = companyRepository.findById(companyId)
+                        .orElseThrow(() -> new BusinessException("COMPANY_NOT_FOUND", "Company not found: " + companyId));
+                ZatcaValidator.validateInvoiceForZatca(invoice, company, customer);
+            }
+        }
 
         DocType numberSeriesDocType = (invoice.getDocType() == InvoiceDocType.INVOICE) ? DocType.INVOICE : DocType.CREDIT_NOTE;
         String generatedNo = numberSeriesService.generateNextNumber(companyId, numberSeriesDocType);
@@ -723,6 +744,13 @@ public class InvoiceServiceImpl implements InvoiceService {
 
         if (invoice.getStatus() == InvoiceStatus.VOID) {
             throw new BusinessException("ALREADY_VOID", "Invoice is already void");
+        }
+
+        if (invoice.getZatcaStatus() == ZatcaStatus.CLEARED
+                || invoice.getZatcaStatus() == ZatcaStatus.REPORTED
+                || invoice.getZatcaStatus() == ZatcaStatus.WARNING) {
+            throw new BusinessException("ZATCA_VOID_FORBIDDEN",
+                    "Cannot void a ZATCA-submitted document. Issue a Credit Note (381) instead.");
         }
 
         if (invoice.getStatus() == InvoiceStatus.DRAFT) {

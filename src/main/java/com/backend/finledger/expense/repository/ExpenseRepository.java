@@ -39,6 +39,8 @@ public interface ExpenseRepository extends JpaRepository<Expense, Long> {
             Pageable pageable
     );
 
+    List<Expense> findByCompanyIdAndExpenseDateBetween(Long companyId, LocalDate fromDate, LocalDate toDate);
+
     @Query("SELECT COUNT(e) FROM Expense e WHERE e.companyId = :companyId AND e.status = 'SUBMITTED'")
     long countAwaitingApproval(@Param("companyId") Long companyId);
 }

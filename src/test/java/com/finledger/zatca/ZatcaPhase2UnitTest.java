@@ -83,9 +83,12 @@ class ZatcaPhase2UnitTest {
         company.setCode("RYD01");
         company.setLegalName("FinLedger Trading LLC");
         company.setTrn("300000000000003");
+        company.setCrNumber("1010010000");
         company.setStreetName("King Fahd Rd");
+        company.setBuildingNumber("1234");
         company.setDistrict("Olaya");
         company.setCity("Riyadh");
+        company.setPostalCode("12345");
 
         ZatcaCsrService.CsrGenerationResult sandboxCsr = service.generateCsr(company, ZatcaEnvironment.SANDBOX);
         assertTrue(sandboxCsr.csrPem().contains("BEGIN CERTIFICATE REQUEST"));
@@ -178,11 +181,21 @@ class ZatcaPhase2UnitTest {
         company.setLegalName("FinLedger Co");
         company.setTrn("300000000000003");
         company.setCrNumber("1010010000");
+        company.setStreetName("King Fahd Rd");
+        company.setBuildingNumber("1234");
+        company.setDistrict("Olaya");
+        company.setCity("Riyadh");
+        company.setPostalCode("12345");
         company.setCountryCode("SA");
 
         Customer b2bCustomer = new Customer();
         b2bCustomer.setName("Buyer LLC");
         b2bCustomer.setTrn("311111111111113");
+        b2bCustomer.setStreetName("King Abdullah Rd");
+        b2bCustomer.setBuildingNumber("4321");
+        b2bCustomer.setDistrict("Al Muruj");
+        b2bCustomer.setCity("Riyadh");
+        b2bCustomer.setPostalCode("12281");
         b2bCustomer.setCountryCode("SA");
 
         TaxRate std = new TaxRate(1L, "S15", "Standard 15%", new BigDecimal("15.00"), TaxType.STANDARD);
@@ -325,6 +338,12 @@ class ZatcaPhase2UnitTest {
         Company company = new Company();
         company.setLegalName("FinLedger Co");
         company.setTrn("399999999900003");
+        company.setCrNumber("1010010000");
+        company.setStreetName("King Fahd Rd");
+        company.setBuildingNumber("1234");
+        company.setDistrict("Olaya");
+        company.setCity("Riyadh");
+        company.setPostalCode("12345");
         company.setCountryCode("SA");
 
         Customer b2c = new Customer();
@@ -440,11 +459,22 @@ class ZatcaPhase2UnitTest {
         Company company = new Company();
         company.setLegalName("FinLedger Co");
         company.setTrn("399999999900003");
+        company.setCrNumber("1010010000");
+        company.setStreetName("King Fahd Rd");
+        company.setBuildingNumber("1234");
+        company.setDistrict("Olaya");
+        company.setCity("Riyadh");
+        company.setPostalCode("12345");
         company.setCountryCode("SA");
 
         Customer b2bCustomer = new Customer();
         b2bCustomer.setName("Buyer LLC");
         b2bCustomer.setTrn("311111111111113");
+        b2bCustomer.setStreetName("King Abdullah Rd");
+        b2bCustomer.setBuildingNumber("4321");
+        b2bCustomer.setDistrict("Al Muruj");
+        b2bCustomer.setCity("Riyadh");
+        b2bCustomer.setPostalCode("12281");
         b2bCustomer.setCountryCode("SA");
 
         TaxRate std = new TaxRate(1L, "S15", "Standard 15%", new BigDecimal("15.00"), TaxType.STANDARD);

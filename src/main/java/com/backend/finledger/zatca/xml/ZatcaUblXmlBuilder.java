@@ -8,6 +8,7 @@ import com.backend.finledger.sales.entity.InvoiceLine;
 import com.backend.finledger.sales.entity.ZatcaInvoiceType;
 import com.backend.finledger.tax.entity.TaxRate;
 import com.backend.finledger.tax.entity.TaxType;
+import com.backend.finledger.zatca.validation.ZatcaValidator;
 import org.springframework.stereotype.Service;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
@@ -45,7 +46,6 @@ public class ZatcaUblXmlBuilder {
     public static final String NS_CAC = "urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2";
     public static final String NS_CBC = "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2";
     public static final String NS_EXT = "urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2";
-    public static final String DEFAULT_SANDBOX_TRN = "399999999900003";
 
     public enum ZatcaInvoiceTypeCode {
         INVOICE("388"),
@@ -202,17 +202,23 @@ public class ZatcaUblXmlBuilder {
                 appendTextEl(doc, scheme, NS_CBC, "cbc:ID", "VAT");
             }
 
-            // 9. LegalMonetaryTotal
-            BigDecimal subtotal = scale2(invoice.getSubtotal());
-            BigDecimal discount = scale2(invoice.getDiscountTotal());
-            BigDecimal taxExclusive = subtotal.subtract(discount).setScale(2, RoundingMode.HALF_UP);
-            BigDecimal taxInclusive = scale2(invoice.getTotal());
+            // 9. LegalMonetaryTotal (BR-CO-10 / BR-CO-13 / BR-CO-15)
+            // Line-level discounts are emitted inside cac:InvoiceLine/cac:AllowanceCharge,
+            // so InvoiceLine/cbc:LineExtensionAmount is already net of line discounts.
+            BigDecimal sumLineExtension = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+            for (InvoiceLine line : lines) {
+                sumLineExtension = sumLineExtension.add(computeLineAmounts(line).lineNet());
+            }
+            sumLineExtension = scale2(sumLineExtension);
+            BigDecimal docAllowanceTotal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+            BigDecimal taxExclusive = sumLineExtension.subtract(docAllowanceTotal).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal taxInclusive = taxExclusive.add(totalTax).setScale(2, RoundingMode.HALF_UP);
 
             Element monetary = appendEl(doc, root, NS_CAC, "cac:LegalMonetaryTotal");
-            appendAmountEl(doc, monetary, "cbc:LineExtensionAmount", subtotal, currency);
+            appendAmountEl(doc, monetary, "cbc:LineExtensionAmount", sumLineExtension, currency);
             appendAmountEl(doc, monetary, "cbc:TaxExclusiveAmount", taxExclusive, currency);
             appendAmountEl(doc, monetary, "cbc:TaxInclusiveAmount", taxInclusive, currency);
-            appendAmountEl(doc, monetary, "cbc:AllowanceTotalAmount", discount, currency);
+            appendAmountEl(doc, monetary, "cbc:AllowanceTotalAmount", docAllowanceTotal, currency);
             appendAmountEl(doc, monetary, "cbc:PayableAmount", taxInclusive, currency);
 
             // 10. InvoiceLines
@@ -223,6 +229,8 @@ public class ZatcaUblXmlBuilder {
             }
 
             return toXmlString(doc);
+        } catch (RuntimeException ex) {
+            throw ex;
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to build ZATCA UBL 2.1 XML", ex);
         }
@@ -283,53 +291,50 @@ public class ZatcaUblXmlBuilder {
     }
 
     private void appendSupplierParty(Document doc, Element root, Company company) {
+        ZatcaValidator.validateSeller(company);
+
         Element supplier = appendEl(doc, root, NS_CAC, "cac:AccountingSupplierParty");
         Element party = appendEl(doc, supplier, NS_CAC, "cac:Party");
 
         Element partyId = appendEl(doc, party, NS_CAC, "cac:PartyIdentification");
-        Element idEl = appendTextEl(doc, partyId, NS_CBC, "cbc:ID",
-                nonBlank(company != null ? company.getCrNumber() : null, "1010010000"));
+        Element idEl = appendTextEl(doc, partyId, NS_CBC, "cbc:ID", company.getCrNumber().trim());
         idEl.setAttribute("schemeID", "CRN");
 
         Element postal = appendEl(doc, party, NS_CAC, "cac:PostalAddress");
-        appendTextEl(doc, postal, NS_CBC, "cbc:StreetName",
-                nonBlank(company != null ? company.getStreetName() : null, "King Fahd Rd"));
-        appendTextEl(doc, postal, NS_CBC, "cbc:BuildingNumber",
-                nonBlank(company != null ? company.getBuildingNumber() : null, "1234"));
-        appendTextEl(doc, postal, NS_CBC, "cbc:CitySubdivisionName",
-                nonBlank(company != null ? company.getDistrict() : null, "Olaya"));
-        appendTextEl(doc, postal, NS_CBC, "cbc:CityName",
-                nonBlank(company != null ? company.getCity() : null, "Riyadh"));
-        appendTextEl(doc, postal, NS_CBC, "cbc:PostalZone",
-                nonBlank(company != null ? company.getPostalCode() : null, "12345"));
+        appendTextEl(doc, postal, NS_CBC, "cbc:StreetName", company.getStreetName().trim());
+        appendTextEl(doc, postal, NS_CBC, "cbc:BuildingNumber", company.getBuildingNumber().trim());
+        appendTextEl(doc, postal, NS_CBC, "cbc:CitySubdivisionName", company.getDistrict().trim());
+        appendTextEl(doc, postal, NS_CBC, "cbc:CityName", company.getCity().trim());
+        appendTextEl(doc, postal, NS_CBC, "cbc:PostalZone", company.getPostalCode().trim());
         Element country = appendEl(doc, postal, NS_CAC, "cac:Country");
         appendTextEl(doc, country, NS_CBC, "cbc:IdentificationCode",
-                nonBlank(company != null ? company.getCountryCode() : null, "SA"));
+                nonBlank(company.getCountryCode(), "SA"));
 
         Element taxSchemeWrap = appendEl(doc, party, NS_CAC, "cac:PartyTaxScheme");
-        appendTextEl(doc, taxSchemeWrap, NS_CBC, "cbc:CompanyID",
-                nonBlank(company != null ? company.getTrn() : null, DEFAULT_SANDBOX_TRN));
+        appendTextEl(doc, taxSchemeWrap, NS_CBC, "cbc:CompanyID", company.getTrn().trim());
         Element scheme = appendEl(doc, taxSchemeWrap, NS_CAC, "cac:TaxScheme");
         appendTextEl(doc, scheme, NS_CBC, "cbc:ID", "VAT");
 
         Element legal = appendEl(doc, party, NS_CAC, "cac:PartyLegalEntity");
-        appendTextEl(doc, legal, NS_CBC, "cbc:RegistrationName",
-                nonBlank(company != null ? company.getLegalName() : null, "FinLedger Seller"));
+        appendTextEl(doc, legal, NS_CBC, "cbc:RegistrationName", company.getLegalName().trim());
     }
 
     private void appendCustomerParty(Document doc, Element root, Customer customer, boolean isStandardB2B) {
+        ZatcaValidator.validateBuyer(customer, isStandardB2B);
+
         Element custParty = appendEl(doc, root, NS_CAC, "cac:AccountingCustomerParty");
         Element party = appendEl(doc, custParty, NS_CAC, "cac:Party");
 
         if (isStandardB2B) {
             Element postal = appendEl(doc, party, NS_CAC, "cac:PostalAddress");
-            appendTextEl(doc, postal, NS_CBC, "cbc:StreetName", nonBlank(customer.getStreetName(), "N/A"));
-            appendTextEl(doc, postal, NS_CBC, "cbc:BuildingNumber", nonBlank(customer.getBuildingNumber(), "0000"));
-            appendTextEl(doc, postal, NS_CBC, "cbc:CitySubdivisionName", nonBlank(customer.getDistrict(), "N/A"));
-            appendTextEl(doc, postal, NS_CBC, "cbc:CityName", nonBlank(customer.getCity(), "Riyadh"));
-            appendTextEl(doc, postal, NS_CBC, "cbc:PostalZone", nonBlank(customer.getPostalCode(), "00000"));
+            appendTextEl(doc, postal, NS_CBC, "cbc:StreetName", customer.getStreetName().trim());
+            appendTextEl(doc, postal, NS_CBC, "cbc:BuildingNumber", customer.getBuildingNumber().trim());
+            appendTextEl(doc, postal, NS_CBC, "cbc:CitySubdivisionName", customer.getDistrict().trim());
+            appendTextEl(doc, postal, NS_CBC, "cbc:CityName", customer.getCity().trim());
+            appendTextEl(doc, postal, NS_CBC, "cbc:PostalZone", customer.getPostalCode().trim());
             Element country = appendEl(doc, postal, NS_CAC, "cac:Country");
-            appendTextEl(doc, country, NS_CBC, "cbc:IdentificationCode", nonBlank(customer.getCountryCode(), "SA"));
+            appendTextEl(doc, country, NS_CBC, "cbc:IdentificationCode",
+                    nonBlank(customer.getCountryCode(), "SA"));
 
             Element taxSchemeWrap = appendEl(doc, party, NS_CAC, "cac:PartyTaxScheme");
             appendTextEl(doc, taxSchemeWrap, NS_CBC, "cbc:CompanyID", customer.getTrn().trim());
@@ -339,12 +344,46 @@ public class ZatcaUblXmlBuilder {
             Element postal = appendEl(doc, party, NS_CAC, "cac:PostalAddress");
             Element country = appendEl(doc, postal, NS_CAC, "cac:Country");
             appendTextEl(doc, country, NS_CBC, "cbc:IdentificationCode",
-                    nonBlank(customer != null ? customer.getCountryCode() : null, "SA"));
+                    nonBlank(customer.getCountryCode(), "SA"));
         }
 
         Element legal = appendEl(doc, party, NS_CAC, "cac:PartyLegalEntity");
-        appendTextEl(doc, legal, NS_CBC, "cbc:RegistrationName",
-                nonBlank(customer != null ? customer.getName() : null, "Walk-in Customer"));
+        appendTextEl(doc, legal, NS_CBC, "cbc:RegistrationName", customer.getName().trim());
+    }
+
+    private record LineAmounts(
+            BigDecimal qty,
+            BigDecimal unitPrice,
+            BigDecimal gross,
+            BigDecimal lineDiscount,
+            BigDecimal lineNet,
+            BigDecimal lineTax
+    ) {}
+
+    private static LineAmounts computeLineAmounts(InvoiceLine line) {
+        BigDecimal qty = line.getQuantity() != null ? line.getQuantity() : BigDecimal.ONE;
+        BigDecimal unitPrice = scale2(line.getUnitPrice());
+        BigDecimal gross = scale2(qty.multiply(unitPrice));
+        BigDecimal discountPct = line.getDiscountPct() != null ? line.getDiscountPct() : BigDecimal.ZERO;
+        BigDecimal lineTax = scale2(line.getTaxAmount());
+
+        BigDecimal lineDiscount;
+        BigDecimal lineNet;
+        if (discountPct.compareTo(BigDecimal.ZERO) > 0) {
+            lineDiscount = gross.multiply(discountPct)
+                    .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
+            lineNet = gross.subtract(lineDiscount).setScale(2, RoundingMode.HALF_UP);
+        } else if (line.getLineTotal() != null) {
+            lineNet = scale2(line.getLineTotal()).subtract(lineTax).setScale(2, RoundingMode.HALF_UP);
+            if (lineNet.signum() < 0) {
+                lineNet = gross;
+            }
+            lineDiscount = gross.subtract(lineNet).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+        } else {
+            lineDiscount = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+            lineNet = gross;
+        }
+        return new LineAmounts(qty, unitPrice, gross, lineDiscount, lineNet, lineTax);
     }
 
     private void appendInvoiceLine(
@@ -359,22 +398,23 @@ public class ZatcaUblXmlBuilder {
         String lineId = line.getLineNo() != null ? String.valueOf(line.getLineNo()) : String.valueOf(index);
         appendTextEl(doc, invLine, NS_CBC, "cbc:ID", lineId);
 
-        BigDecimal qty = line.getQuantity() != null ? line.getQuantity() : BigDecimal.ONE;
+        LineAmounts amounts = computeLineAmounts(line);
         Element qtyEl = appendTextEl(doc, invLine, NS_CBC, "cbc:InvoicedQuantity",
-                qty.stripTrailingZeros().toPlainString());
+                amounts.qty().stripTrailingZeros().toPlainString());
         qtyEl.setAttribute("unitCode", "PCE");
 
-        BigDecimal lineTax = scale2(line.getTaxAmount());
-        BigDecimal lineTotal = scale2(line.getLineTotal());
-        BigDecimal lineNet = lineTotal.subtract(lineTax).setScale(2, RoundingMode.HALF_UP);
-        if (lineNet.signum() < 0) {
-            lineNet = scale2(qty.multiply(scale2(line.getUnitPrice())));
+        appendAmountEl(doc, invLine, "cbc:LineExtensionAmount", amounts.lineNet(), currency);
+
+        if (amounts.lineDiscount().compareTo(BigDecimal.ZERO) > 0) {
+            Element allowance = appendEl(doc, invLine, NS_CAC, "cac:AllowanceCharge");
+            appendTextEl(doc, allowance, NS_CBC, "cbc:ChargeIndicator", "false");
+            appendTextEl(doc, allowance, NS_CBC, "cbc:AllowanceChargeReason", "Discount");
+            appendAmountEl(doc, allowance, "cbc:Amount", amounts.lineDiscount(), currency);
         }
-        appendAmountEl(doc, invLine, "cbc:LineExtensionAmount", lineNet, currency);
 
         Element lineTaxTotal = appendEl(doc, invLine, NS_CAC, "cac:TaxTotal");
-        appendAmountEl(doc, lineTaxTotal, "cbc:TaxAmount", lineTax, currency);
-        appendAmountEl(doc, lineTaxTotal, "cbc:RoundingAmount", lineNet.add(lineTax), currency);
+        appendAmountEl(doc, lineTaxTotal, "cbc:TaxAmount", amounts.lineTax(), currency);
+        appendAmountEl(doc, lineTaxTotal, "cbc:RoundingAmount", amounts.lineNet().add(amounts.lineTax()), currency);
 
         TaxType taxType = rate != null ? rate.getTaxType() : TaxType.STANDARD;
         String catCode = mapTaxCategoryCode(taxType);
@@ -389,7 +429,7 @@ public class ZatcaUblXmlBuilder {
         appendTextEl(doc, scheme, NS_CBC, "cbc:ID", "VAT");
 
         Element price = appendEl(doc, invLine, NS_CAC, "cac:Price");
-        appendAmountEl(doc, price, "cbc:PriceAmount", scale2(line.getUnitPrice()), currency);
+        appendAmountEl(doc, price, "cbc:PriceAmount", amounts.unitPrice(), currency);
     }
 
     private Map<String, TaxSubtotalBucket> aggregateTaxBuckets(
@@ -406,13 +446,9 @@ public class ZatcaUblXmlBuilder {
             BigDecimal percent = rate != null && rate.getRate() != null ? scale2(rate.getRate()) : BigDecimal.ZERO.setScale(2);
             String key = catCode + ":" + percent.toPlainString();
 
-            BigDecimal lineTax = scale2(line.getTaxAmount());
-            BigDecimal lineTotal = scale2(line.getLineTotal());
-            BigDecimal lineNet = lineTotal.subtract(lineTax).setScale(2, RoundingMode.HALF_UP);
-            if (lineNet.signum() < 0) {
-                BigDecimal qty = line.getQuantity() != null ? line.getQuantity() : BigDecimal.ONE;
-                lineNet = scale2(qty.multiply(scale2(line.getUnitPrice())));
-            }
+            LineAmounts lineAmounts = computeLineAmounts(line);
+            BigDecimal lineTax = lineAmounts.lineTax();
+            BigDecimal lineNet = lineAmounts.lineNet();
 
             TaxSubtotalBucket bucket = buckets.computeIfAbsent(key, k -> {
                 String exCode = rate != null && rate.getZatcaExemptionCode() != null

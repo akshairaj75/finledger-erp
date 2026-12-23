@@ -5,6 +5,7 @@ import com.backend.finledger.zatca.service.ZatcaOnboardingService;
 import com.backend.finledger.zatca.service.ZatcaOnboardingService.ZatcaStatusResponse;
 
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 /**
@@ -23,6 +24,7 @@ public class ZatcaController {
     }
 
     @PostMapping("/onboard")
+    @PreAuthorize("hasAuthority('SETTINGS_EDIT') or hasAuthority('COMPANY_EDIT')")
     public ResponseEntity<ZatcaStatusResponse> onboard(@RequestBody OnboardRequest request) {
         Long companyId = CurrentUser.getCompanyId();
         String otp = request != null ? request.otp() : null;
@@ -30,6 +32,7 @@ public class ZatcaController {
     }
 
     @PostMapping("/renew")
+    @PreAuthorize("hasAuthority('SETTINGS_EDIT') or hasAuthority('COMPANY_EDIT')")
     public ResponseEntity<ZatcaStatusResponse> renew(@RequestBody OnboardRequest request) {
         Long companyId = CurrentUser.getCompanyId();
         String otp = request != null ? request.otp() : null;
@@ -37,6 +40,7 @@ public class ZatcaController {
     }
 
     @GetMapping("/status")
+    @PreAuthorize("hasAnyAuthority('SETTINGS_EDIT','SETTINGS_VIEW','COMPANY_VIEW')")
     public ResponseEntity<ZatcaStatusResponse> status() {
         Long companyId = CurrentUser.getCompanyId();
         return ResponseEntity.ok(onboardingService.getStatus(companyId));

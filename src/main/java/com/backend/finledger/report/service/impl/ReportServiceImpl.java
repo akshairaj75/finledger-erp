@@ -914,7 +914,9 @@ public class ReportServiceImpl implements ReportService {
 
             if (inv.getLines() != null && !inv.getLines().isEmpty()) {
                 for (InvoiceLine line : inv.getLines()) {
-                    BigDecimal lineNet = (line.getLineTotal() != null ? line.getLineTotal() : BigDecimal.ZERO)
+                    BigDecimal rawLineNet = (line.getLineTotal() != null ? line.getLineTotal() : BigDecimal.ZERO)
+                            .subtract(line.getTaxAmount() != null ? line.getTaxAmount() : BigDecimal.ZERO);
+                    BigDecimal lineNet = rawLineNet
                             .multiply(rate).setScale(2, RoundingMode.HALF_UP).multiply(sign);
                     BigDecimal lineVat = (line.getTaxAmount() != null ? line.getTaxAmount() : BigDecimal.ZERO)
                             .multiply(rate).setScale(2, RoundingMode.HALF_UP).multiply(sign);
@@ -959,7 +961,9 @@ public class ReportServiceImpl implements ReportService {
 
             if (b.getLines() != null && !b.getLines().isEmpty()) {
                 for (BillLine line : b.getLines()) {
-                    BigDecimal lineNet = (line.getLineTotal() != null ? line.getLineTotal() : BigDecimal.ZERO)
+                    BigDecimal rawLineNet = (line.getLineTotal() != null ? line.getLineTotal() : BigDecimal.ZERO)
+                            .subtract(line.getTaxAmount() != null ? line.getTaxAmount() : BigDecimal.ZERO);
+                    BigDecimal lineNet = rawLineNet
                             .multiply(rate).setScale(2, RoundingMode.HALF_UP).multiply(sign);
                     BigDecimal lineVat = (line.getTaxAmount() != null ? line.getTaxAmount() : BigDecimal.ZERO)
                             .multiply(rate).setScale(2, RoundingMode.HALF_UP).multiply(sign);
@@ -985,8 +989,8 @@ public class ReportServiceImpl implements ReportService {
 
         // Include recoverable Input VAT from posted expenses
         if (expenseRepository != null) {
-            List<Expense> expenses = expenseRepository.searchExpenses(
-                    companyId, null, null, null, fromDate, toDate, PageRequest.of(0, 10000)).getContent();
+            List<Expense> expenses = expenseRepository.findByCompanyIdAndExpenseDateBetween(
+                    companyId, fromDate, toDate);
 
             for (Expense exp : expenses) {
                 boolean isPosted = (exp.getStatus() == ExpenseStatus.POSTED
