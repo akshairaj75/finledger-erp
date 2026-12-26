@@ -453,7 +453,8 @@ class BatchBUnitTest {
 
         InvoiceLine l1 = new InvoiceLine();
         l1.setTaxRateId(1L);
-        l1.setLineTotal(new BigDecimal("900.00")); // * 2 = 1800.00
+        // lineTotal is VAT-inclusive in FinLedger (900.00 net + 45.00 VAT = 945.00)
+        l1.setLineTotal(new BigDecimal("945.00"));
         l1.setTaxAmount(new BigDecimal("45.00"));  // * 2 = 90.00
         InvoiceLine l2 = new InvoiceLine();
         l2.setTaxRateId(2L);
@@ -466,8 +467,8 @@ class BatchBUnitTest {
         BillRepository billRepo = mock(BillRepository.class);
         when(billRepo.findPostedBillsBetween(eq(1L), any(), any())).thenReturn(Collections.emptyList());
         ExpenseRepository expRepo = mock(ExpenseRepository.class);
-        when(expRepo.searchExpenses(eq(1L), any(), any(), any(), any(), any(), any()))
-                .thenReturn(new PageImpl<>(Collections.emptyList()));
+        when(expRepo.findByCompanyIdAndExpenseDateBetween(eq(1L), any(), any()))
+                .thenReturn(Collections.emptyList());
 
         ReportServiceImpl reportService = new ReportServiceImpl(
                 mock(AccountRepository.class), mock(JournalLineRepository.class), mock(JournalEntryRepository.class),
@@ -526,7 +527,8 @@ class BatchBUnitTest {
         verify(postingService, times(1)).reverseJournalEntry(eq(500L), anyString());
         verify(stockService, times(1)).issueStock(
                 eq(1L), eq(10L), eq(1L), eq(new BigDecimal("5")),
-                eq(MovementType.PURCHASE_RETURN), eq(StockSourceType.BILL), eq(50L), eq(51L), isNull());
+                eq(MovementType.PURCHASE_RETURN), eq(StockSourceType.BILL), eq(50L), eq(51L),
+                isNull(), eq(BigDecimal.ZERO), eq(java.time.LocalDate.now()));
 
         // 6b. FIFO includes SALE_RETURN
         StockMovement m1 = new StockMovement();

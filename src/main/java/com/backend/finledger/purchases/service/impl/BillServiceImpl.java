@@ -141,7 +141,8 @@ public class BillServiceImpl implements BillService {
                 .orElseThrow(() -> new BusinessException("VENDOR_NOT_FOUND", "Vendor not found with id: " + request.vendorId()));
 
         if (request.vendorInvoiceNo() != null && !request.vendorInvoiceNo().trim().isEmpty()) {
-            if (billRepository.existsByVendorIdAndVendorInvoiceNo(vendor.getId(), request.vendorInvoiceNo().trim())) {
+            if (billRepository.existsByVendorIdAndVendorInvoiceNoAndStatusNot(
+                    vendor.getId(), request.vendorInvoiceNo().trim(), BillStatus.VOID)) {
                 throw new BusinessException("DUPLICATE_VENDOR_INVOICE_NO",
                         "Vendor invoice number '" + request.vendorInvoiceNo() + "' already exists for vendor " + vendor.getName());
             }
@@ -208,7 +209,8 @@ public class BillServiceImpl implements BillService {
                 .orElseThrow(() -> new BusinessException("VENDOR_NOT_FOUND", "Vendor not found with id: " + request.vendorId()));
 
         if (request.vendorInvoiceNo() != null && !request.vendorInvoiceNo().trim().isEmpty()) {
-            if (billRepository.existsByVendorIdAndVendorInvoiceNoAndIdNot(vendor.getId(), request.vendorInvoiceNo().trim(), id)) {
+            if (billRepository.existsByVendorIdAndVendorInvoiceNoAndIdNotAndStatusNot(
+                    vendor.getId(), request.vendorInvoiceNo().trim(), id, BillStatus.VOID)) {
                 throw new BusinessException("DUPLICATE_VENDOR_INVOICE_NO",
                         "Vendor invoice number '" + request.vendorInvoiceNo() + "' already exists for vendor " + vendor.getName());
             }
@@ -507,12 +509,13 @@ public class BillServiceImpl implements BillService {
             throw new BusinessException("CANNOT_VOID_PAID_BILL", "Cannot void bill with payments allocated. Void payments first.");
         }
 
+        LocalDate reversalDate = LocalDate.now();
         if (bill.getStatus() == BillStatus.APPROVED || bill.getStatus() == BillStatus.PARTIAL || bill.getStatus() == BillStatus.OVERDUE) {
             if (bill.getJournalEntryId() != null) {
                 postingService.reverseJournalEntry(bill.getJournalEntryId(), reason != null ? reason : "Bill voided");
             }
 
-            // Reverse stock receipt if inventory items were purchased or returned
+            // Reverse stock receipt if inventory items were purchased or returned (using GL reversal date)
             if (bill.getDocType() == BillDocType.BILL) {
                 for (BillLine line : bill.getLines()) {
                     if (line.getItemId() != null) {
@@ -530,7 +533,7 @@ public class BillServiceImpl implements BillService {
                                         line.getId(),
                                         null,
                                         BigDecimal.ZERO,
-                                        bill.getBillDate()
+                                        reversalDate
                                 );
                             }
                         });
@@ -557,12 +560,25 @@ public class BillServiceImpl implements BillService {
                                         bill.getId(),
                                         line.getId(),
                                         null,
-                                        bill.getBillDate()
+                                        reversalDate
                                 );
                             }
                         });
                     }
                 }
+            }
+        }
+
+        // Suffix vendorInvoiceNo so uk_vendor_inv permits re-entering the real supplier invoice number
+        if (bill.getVendorInvoiceNo() != null && !bill.getVendorInvoiceNo().isBlank()) {
+            String suffix = "-VOID-" + bill.getId();
+            if (!bill.getVendorInvoiceNo().endsWith(suffix)) {
+                int maxPrefixLen = Math.max(0, 50 - suffix.length());
+                String base = bill.getVendorInvoiceNo().trim();
+                if (base.length() > maxPrefixLen) {
+                    base = base.substring(0, maxPrefixLen);
+                }
+                bill.setVendorInvoiceNo(base + suffix);
             }
         }
 
@@ -655,6 +671,12 @@ public class BillServiceImpl implements BillService {
         if (Boolean.FALSE.equals(bankAccount.getIsActive())) {
             throw new BusinessException("BANK_ACCOUNT_INACTIVE",
                     "Selected bank / cash account is inactive: " + bankAccount.getName());
+        }
+        if (bankAccount.getCurrencyCode() != null && debitNote.getCurrencyCode() != null
+                && !bankAccount.getCurrencyCode().equalsIgnoreCase(debitNote.getCurrencyCode())) {
+            throw new BusinessException("REFUND_CURRENCY_MISMATCH",
+                    "Bank account currency (" + bankAccount.getCurrencyCode()
+                            + ") does not match debit note currency (" + debitNote.getCurrencyCode() + ").");
         }
 
         Vendor vendor = vendorRepository.findByCompanyIdAndId(companyId, debitNote.getVendorId())

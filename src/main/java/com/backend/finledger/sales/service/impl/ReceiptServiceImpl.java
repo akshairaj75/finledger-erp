@@ -44,6 +44,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.util.*;
 
 @Service
@@ -321,7 +322,8 @@ public class ReceiptServiceImpl implements ReceiptService {
                 invoice.setAmountPaid(restoredPaid);
 
                 if (restoredDue.compareTo(invoice.getTotal()) == 0) {
-                    invoice.setStatus(InvoiceStatus.SENT);
+                    boolean pastDue = invoice.getDueDate() != null && invoice.getDueDate().isBefore(LocalDate.now());
+                    invoice.setStatus(pastDue ? InvoiceStatus.OVERDUE : InvoiceStatus.SENT);
                 } else {
                     invoice.setStatus(InvoiceStatus.PARTIAL);
                 }

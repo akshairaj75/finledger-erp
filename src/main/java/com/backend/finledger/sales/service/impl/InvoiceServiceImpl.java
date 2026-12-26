@@ -798,15 +798,17 @@ public class InvoiceServiceImpl implements InvoiceService {
 
         if (invoice.getAmountPaid().compareTo(BigDecimal.ZERO) > 0) {
             throw new BusinessException("CANNOT_VOID_PAID_INVOICE",
-                    "Cannot void invoice with applied payments (amount paid: " + invoice.getAmountPaid() + "). Void receipts first.");
+                    "Cannot void an invoice with payments or applied credit notes (amount paid: "
+                            + invoice.getAmountPaid() + "). Void receipts or unapply credit notes first.");
         }
 
+        LocalDate reversalDate = LocalDate.now();
         if (invoice.getJournalEntryId() != null) {
             postingService.reverseJournalEntry(invoice.getJournalEntryId(),
                     "Voiding " + invoice.getDocType() + " " + invoice.getInvoiceNo() + (reason != null ? ": " + reason : ""));
         }
 
-        // Reverse stock movements if inventory items were sold or restocked
+        // Reverse stock movements if inventory items were sold or restocked (using GL reversal date)
         if (invoice.getDocType() == InvoiceDocType.INVOICE && invoice.getDeliveryNoteId() == null) {
             for (InvoiceLine line : invoice.getLines()) {
                 if (line.getItemId() != null) {
@@ -825,7 +827,7 @@ public class InvoiceServiceImpl implements InvoiceService {
                                     invoice.getId(),
                                     line.getId(),
                                     null,
-                                    invoice.getInvoiceDate()
+                                    reversalDate
                             );
                         }
                     });
@@ -849,7 +851,7 @@ public class InvoiceServiceImpl implements InvoiceService {
                                     line.getId(),
                                     null,
                                     BigDecimal.ZERO,
-                                    invoice.getInvoiceDate()
+                                    reversalDate
                             );
                         }
                     });
@@ -1234,6 +1236,12 @@ public class InvoiceServiceImpl implements InvoiceService {
         if (Boolean.FALSE.equals(bankAccount.getIsActive())) {
             throw new BusinessException("BANK_ACCOUNT_INACTIVE",
                     "Selected bank / cash account is inactive: " + bankAccount.getName());
+        }
+        if (bankAccount.getCurrencyCode() != null && creditNote.getCurrencyCode() != null
+                && !bankAccount.getCurrencyCode().equalsIgnoreCase(creditNote.getCurrencyCode())) {
+            throw new BusinessException("REFUND_CURRENCY_MISMATCH",
+                    "Bank account currency (" + bankAccount.getCurrencyCode()
+                            + ") does not match credit note currency (" + creditNote.getCurrencyCode() + ").");
         }
 
         Customer customer = customerRepository.findByCompanyIdAndId(companyId, creditNote.getCustomerId())

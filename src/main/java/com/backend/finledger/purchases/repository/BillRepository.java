@@ -28,6 +28,10 @@ public interface BillRepository extends JpaRepository<Bill, Long> {
 
     boolean existsByVendorIdAndVendorInvoiceNoAndIdNot(Long vendorId, String vendorInvoiceNo, Long id);
 
+    boolean existsByVendorIdAndVendorInvoiceNoAndStatusNot(Long vendorId, String vendorInvoiceNo, BillStatus excludedStatus);
+
+    boolean existsByVendorIdAndVendorInvoiceNoAndIdNotAndStatusNot(Long vendorId, String vendorInvoiceNo, Long id, BillStatus excludedStatus);
+
     Page<Bill> findByCompanyId(Long companyId, Pageable pageable);
 
     Page<Bill> findByCompanyIdAndVendorId(Long companyId, Long vendorId, Pageable pageable);

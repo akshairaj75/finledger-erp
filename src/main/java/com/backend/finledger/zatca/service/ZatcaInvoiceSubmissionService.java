@@ -291,6 +291,11 @@ public class ZatcaInvoiceSubmissionService {
         try {
             DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
             dbf.setNamespaceAware(true);
+            dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            dbf.setFeature("http://xml.org/sax/features/external-general-entities", false);
+            dbf.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+            dbf.setXIncludeAware(false);
+            dbf.setExpandEntityReferences(false);
             Document doc = dbf.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
             NodeList refs = doc.getElementsByTagNameNS(ZatcaUblXmlBuilder.NS_CAC, "AdditionalDocumentReference");
             for (int i = 0; i < refs.getLength(); i++) {

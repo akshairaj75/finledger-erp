@@ -7,6 +7,7 @@ import com.backend.finledger.sales.entity.Invoice;
 import com.backend.finledger.sales.entity.InvoiceLine;
 import com.backend.finledger.sales.entity.ZatcaInvoiceType;
 
+import java.nio.charset.StandardCharsets;
 import java.util.regex.Pattern;
 
 /**
@@ -16,6 +17,7 @@ import java.util.regex.Pattern;
 public final class ZatcaValidator {
 
     private static final Pattern KSA_TRN_PATTERN = Pattern.compile("^3\\d{13}3$");
+    private static final int MAX_TLV_TAG_BYTES = 255;
 
     private ZatcaValidator() {}
 
@@ -26,6 +28,11 @@ public final class ZatcaValidator {
         }
         requireNonBlank(company.getLegalName(), "ZATCA_SELLER_NAME_REQUIRED",
                 "Seller legal name is required for ZATCA Phase 2.");
+        int nameBytes = company.getLegalName().trim().getBytes(StandardCharsets.UTF_8).length;
+        if (nameBytes > MAX_TLV_TAG_BYTES) {
+            throw new BusinessException("ZATCA_SELLER_NAME_TOO_LONG",
+                    "Seller legal name exceeds ZATCA QR TLV limit of 255 UTF-8 bytes (got " + nameBytes + ").");
+        }
         validateTrn(company.getTrn(), "ZATCA_SELLER_TRN_INVALID",
                 "Seller VAT TRN must be a 15-digit Saudi number starting and ending with 3.");
         requireNonBlank(company.getCrNumber(), "ZATCA_SELLER_CRN_REQUIRED",

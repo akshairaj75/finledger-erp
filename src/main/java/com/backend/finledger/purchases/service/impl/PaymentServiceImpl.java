@@ -46,6 +46,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.util.*;
 
 @Service
@@ -372,7 +373,8 @@ public class PaymentServiceImpl implements PaymentService {
                 bill.setBalanceDue(restoredDue.min(bill.getTotal()));
 
                 if (bill.getBalanceDue().compareTo(bill.getTotal()) == 0) {
-                    bill.setStatus(BillStatus.APPROVED);
+                    boolean pastDue = bill.getDueDate() != null && bill.getDueDate().isBefore(LocalDate.now());
+                    bill.setStatus(pastDue ? BillStatus.OVERDUE : BillStatus.APPROVED);
                 } else {
                     bill.setStatus(BillStatus.PARTIAL);
                 }
