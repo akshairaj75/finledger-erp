@@ -259,6 +259,9 @@ public class ZatcaOnboardingService {
         Invoice inv = new Invoice();
         inv.setCompanyId(company.getId());
         inv.setInvoiceNo("COMP-" + docType.getCode() + "-" + icv);
+        if (docType == ZatcaInvoiceTypeCode.CREDIT_NOTE || docType == ZatcaInvoiceTypeCode.DEBIT_NOTE) {
+            inv.setOriginalInvoiceNo("COMP-388-1");
+        }
         inv.setZatcaUuid(UUID.randomUUID().toString());
         inv.setInvoiceDate(LocalDate.now());
         inv.setDueDate(LocalDate.now());

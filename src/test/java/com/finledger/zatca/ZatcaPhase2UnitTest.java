@@ -270,6 +270,7 @@ class ZatcaPhase2UnitTest {
         assertTrue(xml388.contains("<cbc:ID>PIH</cbc:ID>"));
 
         // Credit Note (381) & Debit Note (383) with Simplified B2C (0200000)
+        inv.setOriginalInvoiceNo("INV-2026-000");
         Customer b2c = new Customer();
         b2c.setName("Walk-in");
         String xml381 = builder.buildInvoiceXml(inv, ZatcaInvoiceTypeCode.CREDIT_NOTE, company, b2c, rates, 2L, ZatcaConfig.INITIAL_PIH);

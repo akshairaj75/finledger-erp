@@ -23,8 +23,13 @@ import com.backend.finledger.zatca.signing.ZatcaXmlSigner;
 import com.backend.finledger.zatca.validation.ZatcaValidator;
 import com.backend.finledger.zatca.xml.ZatcaUblXmlBuilder;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.client.ResourceAccessException;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
@@ -66,6 +71,13 @@ public class ZatcaInvoiceSubmissionService {
     private final ZatcaTlvQrGenerator qrGenerator;
     private final ZatcaApiClient apiClient;
 
+    @Autowired(required = false)
+    private PlatformTransactionManager transactionManager;
+
+    public void setTransactionManager(PlatformTransactionManager transactionManager) {
+        this.transactionManager = transactionManager;
+    }
+
     public ZatcaInvoiceSubmissionService(
             InvoiceRepository invoiceRepository,
             CustomerRepository customerRepository,
@@ -94,7 +106,12 @@ public class ZatcaInvoiceSubmissionService {
 
     @Transactional
     public Invoice submitInvoice(Long companyId, Long invoiceId) {
-        Invoice invoice = invoiceRepository.findByCompanyIdAndId(companyId, invoiceId)
+        // Acquire locks in strict, consistent order: ZatcaConfig FOR UPDATE -> Invoice FOR UPDATE.
+        ZatcaConfig config = configRepository.findByCompanyIdForUpdate(companyId)
+                .orElseThrow(() -> new BusinessException("ZATCA_NOT_ONBOARDED",
+                        "Company is not onboarded with ZATCA"));
+
+        Invoice invoice = invoiceRepository.findByCompanyIdAndIdForUpdate(companyId, invoiceId)
                 .orElseThrow(() -> new BusinessException("INVOICE_NOT_FOUND", "Invoice not found: " + invoiceId));
 
         if (invoice.getStatus() == InvoiceStatus.DRAFT || invoice.getStatus() == InvoiceStatus.VOID) {
@@ -106,16 +123,18 @@ public class ZatcaInvoiceSubmissionService {
                 || invoice.getZatcaStatus() == ZatcaStatus.WARNING) {
             return invoice;
         }
+        if (invoice.getZatcaStatus() == ZatcaStatus.PENDING_RECONCILIATION) {
+            throw new BusinessException("ZATCA_PENDING_RECONCILIATION",
+                    "Invoice " + invoice.getInvoiceNo()
+                            + " timed out during a previous ZATCA submission and is pending reconciliation. "
+                            + "Do not resubmit until reconciled with ZATCA.");
+        }
 
         if (invoice.getDocType() == com.backend.finledger.sales.entity.InvoiceDocType.CREDIT_NOTE
                 && (invoice.getOriginalInvoiceNo() == null || invoice.getOriginalInvoiceNo().isBlank())) {
             throw new BusinessException("ZATCA_BILLING_REF_REQUIRED",
                     "Credit Note must reference an original invoice number before submitting to ZATCA.");
         }
-
-        ZatcaConfig config = configRepository.findByCompanyIdForUpdate(companyId)
-                .orElseThrow(() -> new BusinessException("ZATCA_NOT_ONBOARDED",
-                        "Company is not onboarded with ZATCA"));
 
         if (config.getProductionCsid() == null || config.getProductionCsid().isBlank()
                 || config.getPrivateKeyEncrypted() == null || config.getPrivateKeyEncrypted().isBlank()) {
@@ -184,13 +203,29 @@ public class ZatcaInvoiceSubmissionService {
         String xmlBase64 = Base64.getEncoder().encodeToString(signedXmlWithQr.getBytes(StandardCharsets.UTF_8));
 
         ZatcaEnvironment env = config.getEnvironment() != null ? config.getEnvironment() : ZatcaEnvironment.SANDBOX;
-        ZatcaSubmissionResult result = isStandardB2B
-                ? apiClient.clearStandardInvoice(env, config.getProductionCsid(), config.getProductionSecret(),
-                        signed.invoiceHashBase64(), invoice.getZatcaUuid(), xmlBase64)
-                : apiClient.reportSimplifiedInvoice(env, config.getProductionCsid(), config.getProductionSecret(),
-                        signed.invoiceHashBase64(), invoice.getZatcaUuid(), xmlBase64);
+        final String assignedUuid = invoice.getZatcaUuid();
+        final String assignedHash = signed.invoiceHashBase64();
+        final String assignedPrevHash = prevHash;
+        final String timeoutXml = signedXmlWithQr;
+        final Instant submittedAt = Instant.now();
 
-        invoice.setZatcaSubmittedAt(Instant.now());
+        ZatcaSubmissionResult result;
+        try {
+            result = isStandardB2B
+                    ? apiClient.clearStandardInvoice(env, config.getProductionCsid(), config.getProductionSecret(),
+                            assignedHash, assignedUuid, xmlBase64)
+                    : apiClient.reportSimplifiedInvoice(env, config.getProductionCsid(), config.getProductionSecret(),
+                            assignedHash, assignedUuid, xmlBase64);
+        } catch (ResourceAccessException ex) {
+            String errMsg = "Network/read timeout calling ZATCA (status indeterminate; reconcile before retry): "
+                    + ex.getMessage();
+            persistPendingReconciliation(
+                    companyId, invoiceId, assignedUuid, nextIcv, assignedPrevHash,
+                    assignedHash, timeoutXml, errMsg, submittedAt, invoice, config);
+            throw new BusinessException("ZATCA_SUBMISSION_TIMEOUT", errMsg, ex);
+        }
+
+        invoice.setZatcaSubmittedAt(submittedAt);
 
         if (result.isSuccess()) {
             boolean hasWarnings = "WARNING".equalsIgnoreCase(result.validationStatus())
@@ -213,6 +248,9 @@ public class ZatcaInvoiceSubmissionService {
             config.setLastInvoiceHash(signed.invoiceHashBase64());
             configRepository.save(config);
         } else {
+            // Do not retain the unincremented candidate ICV on REJECTED invoices so
+            // uk_invoices_company_zatca_icv allows the next invoice to reuse it cleanly.
+            invoice.setZatcaIcv(null);
             invoice.setZatcaSignedXml(signedXmlWithQr);
             invoice.setZatcaStatus(ZatcaStatus.REJECTED);
             List<String> errors = result.errorMessages();
@@ -284,6 +322,46 @@ public class ZatcaInvoiceSubmissionService {
             return (X509Certificate) cf.generateCertificate(new ByteArrayInputStream(certBytes));
         } catch (Exception ex) {
             return null;
+        }
+    }
+
+    private void persistPendingReconciliation(
+            Long companyId,
+            Long invoiceId,
+            String uuid,
+            long icv,
+            String prevHash,
+            String hash,
+            String signedXml,
+            String errorMsg,
+            Instant submittedAt,
+            Invoice currentInvoice,
+            ZatcaConfig currentConfig
+    ) {
+        Runnable updateAction = () -> {
+            ZatcaConfig cfg = configRepository.findByCompanyIdForUpdate(companyId).orElse(currentConfig);
+            cfg.setIcvCounter(icv);
+            cfg.setLastInvoiceHash(hash);
+            configRepository.save(cfg);
+
+            Invoice inv = invoiceRepository.findByCompanyIdAndIdForUpdate(companyId, invoiceId).orElse(currentInvoice);
+            inv.setZatcaUuid(uuid);
+            inv.setZatcaIcv(icv);
+            inv.setZatcaPrevHash(prevHash);
+            inv.setZatcaHash(hash);
+            inv.setZatcaSignedXml(signedXml);
+            inv.setZatcaStatus(ZatcaStatus.PENDING_RECONCILIATION);
+            inv.setZatcaError(errorMsg);
+            inv.setZatcaSubmittedAt(submittedAt);
+            invoiceRepository.save(inv);
+        };
+
+        if (transactionManager != null) {
+            TransactionTemplate requiresNew = new TransactionTemplate(transactionManager);
+            requiresNew.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            requiresNew.executeWithoutResult(status -> updateAction.run());
+        } else {
+            updateAction.run();
         }
     }
 

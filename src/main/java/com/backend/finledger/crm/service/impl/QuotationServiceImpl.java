@@ -188,6 +188,8 @@ public class QuotationServiceImpl implements QuotationService {
         Company company = companyRepository.findById(companyId)
                 .orElseThrow(() -> new BusinessException("COMPANY_NOT_FOUND", "Company not found"));
 
+        validateTenantReferences(companyId, request);
+
         Quotation quotation = new Quotation();
         quotation.setCompanyId(companyId);
         String quotationNo = numberSeriesService.generateNextNumber(companyId, DocType.QUOTATION);
@@ -217,6 +219,8 @@ public class QuotationServiceImpl implements QuotationService {
         if (quotation.getStatus() != QuotationStatus.DRAFT && quotation.getStatus() != QuotationStatus.SENT) {
             throw new BusinessException("QUOTATION_NOT_EDITABLE", "Cannot edit quotation with status: " + quotation.getStatus());
         }
+
+        validateTenantReferences(companyId, request);
 
         quotation.setOpportunityId(request.opportunityId());
         quotation.setCustomerId(request.customerId());
@@ -388,7 +392,7 @@ public class QuotationServiceImpl implements QuotationService {
     @PreAuthorize("hasAuthority('QUOTATION_CONVERT')")
     public ConvertToInvoiceResponse convertToInvoice(Long id, LocalDate invoiceDate, LocalDate dueDate, String notes) {
         Long companyId = CurrentUser.getCompanyId();
-        Quotation quotation = quotationRepository.findByCompanyIdAndId(companyId, id)
+        Quotation quotation = quotationRepository.findByCompanyIdAndIdForUpdate(companyId, id)
                 .orElseThrow(() -> new BusinessException("QUOTATION_NOT_FOUND", "Quotation not found with id: " + id));
 
         if (quotation.getInvoiceId() != null) {
@@ -657,12 +661,35 @@ public class QuotationServiceImpl implements QuotationService {
         }
     }
 
+    private void validateTenantReferences(Long companyId, QuotationRequest request) {
+        if (request.customerId() != null) {
+            customerRepository.findByCompanyIdAndId(companyId, request.customerId())
+                    .orElseThrow(() -> new BusinessException("CUSTOMER_NOT_FOUND",
+                            "Customer not found for id: " + request.customerId()));
+        }
+        if (request.opportunityId() != null) {
+            opportunityRepository.findByCompanyIdAndId(companyId, request.opportunityId())
+                    .orElseThrow(() -> new BusinessException("OPPORTUNITY_NOT_FOUND",
+                            "Opportunity not found for id: " + request.opportunityId()));
+        }
+        if (request.leadId() != null) {
+            leadRepository.findByCompanyIdAndId(companyId, request.leadId())
+                    .orElseThrow(() -> new BusinessException("LEAD_NOT_FOUND",
+                            "Lead not found for id: " + request.leadId()));
+        }
+    }
+
     private void populateAndCalculateLines(Quotation quotation, List<QuotationLineRequest> lineRequests, Long companyId) {
         quotation.getLines().clear();
         short lineNo = 1;
         List<TaxCalculator.CalculatedLine> calculatedLines = new ArrayList<>();
 
         for (QuotationLineRequest lr : lineRequests) {
+            if (lr.itemId() != null) {
+                itemRepository.findByCompanyIdAndId(companyId, lr.itemId())
+                        .orElseThrow(() -> new BusinessException("ITEM_NOT_FOUND",
+                                "Item not found for id: " + lr.itemId()));
+            }
             BigDecimal taxRateValue = BigDecimal.ZERO;
             if (lr.taxRateId() != null) {
                 TaxRate taxRate = taxRateRepository.findByCompanyIdAndId(companyId, lr.taxRateId())
@@ -698,30 +725,31 @@ public class QuotationServiceImpl implements QuotationService {
     }
 
     private QuotationDto mapToDto(Quotation quotation) {
+        Long companyId = quotation.getCompanyId();
         String oppTitle = null;
         if (quotation.getOpportunityId() != null) {
-            oppTitle = opportunityRepository.findById(quotation.getOpportunityId())
+            oppTitle = opportunityRepository.findByCompanyIdAndId(companyId, quotation.getOpportunityId())
                     .map(Opportunity::getTitle)
                     .orElse(null);
         }
 
         String customerName = null;
         if (quotation.getCustomerId() != null) {
-            customerName = customerRepository.findById(quotation.getCustomerId())
+            customerName = customerRepository.findByCompanyIdAndId(companyId, quotation.getCustomerId())
                     .map(Customer::getName)
                     .orElse(null);
         }
 
         String leadNo = null;
         if (quotation.getLeadId() != null) {
-            leadNo = leadRepository.findById(quotation.getLeadId())
+            leadNo = leadRepository.findByCompanyIdAndId(companyId, quotation.getLeadId())
                     .map(Lead::getLeadNo)
                     .orElse(null);
         }
 
         String invoiceNo = null;
         if (quotation.getInvoiceId() != null) {
-            invoiceNo = invoiceRepository.findById(quotation.getInvoiceId())
+            invoiceNo = invoiceRepository.findByCompanyIdAndId(companyId, quotation.getInvoiceId())
                     .map(Invoice::getInvoiceNo)
                     .orElse(null);
         }
@@ -731,7 +759,7 @@ public class QuotationServiceImpl implements QuotationService {
                     String itemSku = null;
                     String itemName = null;
                     if (l.getItemId() != null) {
-                        Item item = itemRepository.findById(l.getItemId()).orElse(null);
+                        Item item = itemRepository.findByCompanyIdAndId(companyId, l.getItemId()).orElse(null);
                         if (item != null) {
                             itemSku = item.getSku();
                             itemName = item.getName();
@@ -739,7 +767,7 @@ public class QuotationServiceImpl implements QuotationService {
                     }
                     BigDecimal taxRatePct = null;
                     if (l.getTaxRateId() != null) {
-                        taxRatePct = taxRateRepository.findById(l.getTaxRateId())
+                        taxRatePct = taxRateRepository.findByCompanyIdAndId(companyId, l.getTaxRateId())
                                 .map(TaxRate::getRate)
                                 .orElse(null);
                     }

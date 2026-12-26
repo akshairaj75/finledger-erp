@@ -1,5 +1,6 @@
 package com.backend.finledger.zatca.xml;
 
+import com.backend.finledger.common.BusinessException;
 import com.backend.finledger.company.entity.Company;
 import com.backend.finledger.sales.entity.Customer;
 import com.backend.finledger.sales.entity.Invoice;
@@ -28,6 +29,7 @@ import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
@@ -98,8 +100,8 @@ public class ZatcaUblXmlBuilder {
             String subType = isStandardB2B ? "0100000" : "0200000";
             String currency = nonBlank(invoice.getCurrencyCode(), "SAR");
             String uuid = nonBlank(invoice.getZatcaUuid(), UUID.randomUUID().toString());
-            LocalDate issueDate = invoice.getInvoiceDate() != null ? invoice.getInvoiceDate() : LocalDate.now();
-            String issueTime = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"));
+            LocalDate issueDate = invoice.getInvoiceDate() != null ? invoice.getInvoiceDate() : LocalDate.now(ZoneId.of("Asia/Riyadh"));
+            String issueTime = LocalTime.now(ZoneId.of("Asia/Riyadh")).format(DateTimeFormatter.ofPattern("HH:mm:ss"));
 
             // 1. UBL Extensions placeholder (populated by ZatcaXmlSigner)
             Element ublExtensions = appendEl(doc, root, NS_EXT, "ext:UBLExtensions");
@@ -122,10 +124,14 @@ public class ZatcaUblXmlBuilder {
             appendTextEl(doc, root, NS_CBC, "cbc:TaxCurrencyCode", "SAR");
 
         if (typeCode == ZatcaInvoiceTypeCode.CREDIT_NOTE || typeCode == ZatcaInvoiceTypeCode.DEBIT_NOTE) {
+            if (invoice.getOriginalInvoiceNo() == null || invoice.getOriginalInvoiceNo().isBlank()) {
+                throw new BusinessException("ZATCA_BILLING_REF_REQUIRED",
+                        "ZATCA document type " + typeCode.getCode()
+                                + " requires originalInvoiceNo for BillingReference.");
+            }
             Element billingRef = appendEl(doc, root, NS_CAC, "cac:BillingReference");
             Element invDocRef = appendEl(doc, billingRef, NS_CAC, "cac:InvoiceDocumentReference");
-            String refNo = nonBlank(invoice.getOriginalInvoiceNo(), invoice.getInvoiceNo());
-            appendTextEl(doc, invDocRef, NS_CBC, "cbc:ID", nonBlank(refNo, "REF-0001"));
+            appendTextEl(doc, invDocRef, NS_CBC, "cbc:ID", invoice.getOriginalInvoiceNo().trim());
         }
 
             // 3. ICV, PIH, QR AdditionalDocumentReference
@@ -174,9 +180,16 @@ public class ZatcaUblXmlBuilder {
             Map<String, TaxSubtotalBucket> buckets = aggregateTaxBuckets(lines, taxRatesById);
 
             BigDecimal totalTax = scale2(invoice.getTaxTotal());
+            BigDecimal fxRate = (invoice.getExchangeRate() != null && invoice.getExchangeRate().compareTo(BigDecimal.ZERO) > 0)
+                    ? invoice.getExchangeRate()
+                    : BigDecimal.ONE;
+            BigDecimal totalTaxSar = "SAR".equalsIgnoreCase(currency)
+                    ? totalTax
+                    : totalTax.multiply(fxRate).setScale(2, RoundingMode.HALF_UP);
+
             Element taxTotalSummary = appendEl(doc, root, NS_CAC, "cac:TaxTotal");
-            Element taxAmtSummary = appendTextEl(doc, taxTotalSummary, NS_CBC, "cbc:TaxAmount", totalTax.toPlainString());
-            taxAmtSummary.setAttribute("currencyID", currency);
+            Element taxAmtSummary = appendTextEl(doc, taxTotalSummary, NS_CBC, "cbc:TaxAmount", totalTaxSar.toPlainString());
+            taxAmtSummary.setAttribute("currencyID", "SAR");
 
             Element taxTotal = appendEl(doc, root, NS_CAC, "cac:TaxTotal");
             Element taxAmt = appendTextEl(doc, taxTotal, NS_CBC, "cbc:TaxAmount", totalTax.toPlainString());
@@ -425,6 +438,20 @@ public class ZatcaUblXmlBuilder {
         Element classifiedTax = appendEl(doc, item, NS_CAC, "cac:ClassifiedTaxCategory");
         appendTextEl(doc, classifiedTax, NS_CBC, "cbc:ID", catCode);
         appendTextEl(doc, classifiedTax, NS_CBC, "cbc:Percent", percent.toPlainString());
+        if (!"S".equals(catCode)) {
+            String exCode = (rate != null && rate.getZatcaExemptionCode() != null && !rate.getZatcaExemptionCode().isBlank())
+                    ? rate.getZatcaExemptionCode()
+                    : defaultExemptionCode(catCode);
+            String exReason = (rate != null && rate.getZatcaExemptionReason() != null && !rate.getZatcaExemptionReason().isBlank())
+                    ? rate.getZatcaExemptionReason()
+                    : defaultExemptionReason(catCode);
+            if (exCode != null) {
+                appendTextEl(doc, classifiedTax, NS_CBC, "cbc:TaxExemptionReasonCode", exCode);
+            }
+            if (exReason != null) {
+                appendTextEl(doc, classifiedTax, NS_CBC, "cbc:TaxExemptionReason", exReason);
+            }
+        }
         Element scheme = appendEl(doc, classifiedTax, NS_CAC, "cac:TaxScheme");
         appendTextEl(doc, scheme, NS_CBC, "cbc:ID", "VAT");
 

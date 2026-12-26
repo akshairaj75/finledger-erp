@@ -5,5 +5,6 @@ public enum ZatcaStatus {
     CLEARED,
     REPORTED,
     REJECTED,
-    WARNING
+    WARNING,
+    PENDING_RECONCILIATION
 }

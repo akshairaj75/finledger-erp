@@ -970,12 +970,20 @@ public class BillServiceImpl implements BillService {
 
         for (BillLineRequest lr : request.lines()) {
             if (lr.originalBillLineId() == null) {
-                continue;
+                throw new BusinessException("ORIGINAL_LINE_REQUIRED",
+                        "When referencing original bill " + original.getBillNo()
+                                + ", every debit note line must reference an original bill line.");
             }
             BillLine origLine = originalLinesById.get(lr.originalBillLineId());
             if (origLine == null) {
                 throw new BusinessException("ORIGINAL_LINE_NOT_FOUND",
                         "Original bill line " + lr.originalBillLineId() + " does not belong to bill " + original.getBillNo());
+            }
+            if (lr.unitPrice() != null && origLine.getUnitPrice() != null
+                    && lr.unitPrice().compareTo(origLine.getUnitPrice()) > 0) {
+                throw new BusinessException("DEBIT_PRICE_EXCEEDS_ORIGINAL",
+                        "Debit note unit price (" + lr.unitPrice() + ") for '" + origLine.getDescription()
+                                + "' exceeds original bill unit price (" + origLine.getUnitPrice() + ").");
             }
             BigDecimal newTotal = requestedByOriginalLine
                     .getOrDefault(origLine.getId(), BigDecimal.ZERO)
@@ -1007,12 +1015,20 @@ public class BillServiceImpl implements BillService {
 
         for (BillLine line : debitNote.getLines()) {
             if (line.getOriginalBillLineId() == null) {
-                continue;
+                throw new BusinessException("ORIGINAL_LINE_REQUIRED",
+                        "When referencing original bill " + original.getBillNo()
+                                + ", every debit note line must reference an original bill line.");
             }
             BillLine origLine = originalLinesById.get(line.getOriginalBillLineId());
             if (origLine == null) {
                 throw new BusinessException("ORIGINAL_LINE_NOT_FOUND",
                         "Original bill line " + line.getOriginalBillLineId() + " not found on bill " + original.getBillNo());
+            }
+            if (line.getUnitPrice() != null && origLine.getUnitPrice() != null
+                    && line.getUnitPrice().compareTo(origLine.getUnitPrice()) > 0) {
+                throw new BusinessException("DEBIT_PRICE_EXCEEDS_ORIGINAL",
+                        "Debit note unit price (" + line.getUnitPrice() + ") for '" + origLine.getDescription()
+                                + "' exceeds original bill unit price (" + origLine.getUnitPrice() + ").");
             }
             BigDecimal newTotal = currentByOriginalLine
                     .getOrDefault(origLine.getId(), BigDecimal.ZERO)
@@ -1025,6 +1041,19 @@ public class BillServiceImpl implements BillService {
                         "Return quantity (" + newTotal.stripTrailingZeros().toPlainString() + ") for '" + origLine.getDescription()
                                 + "' exceeds remaining returnable quantity (" + remaining.stripTrailingZeros().toPlainString() + ").");
             }
+        }
+
+        BigDecimal alreadyDebitedAmt = billRepository.sumDebitedAmountByOriginalBill(
+                companyId, original.getId(), debitNote.getId());
+        if (alreadyDebitedAmt == null) {
+            alreadyDebitedAmt = BigDecimal.ZERO;
+        }
+        BigDecimal currentTotal = debitNote.getTotal() != null ? debitNote.getTotal() : BigDecimal.ZERO;
+        BigDecimal origTotal = original.getTotal() != null ? original.getTotal() : BigDecimal.ZERO;
+        if (alreadyDebitedAmt.add(currentTotal).compareTo(origTotal) > 0) {
+            throw new BusinessException("DEBIT_AMOUNT_EXCEEDS_ORIGINAL",
+                    "Cumulative debited amount (" + alreadyDebitedAmt.add(currentTotal)
+                            + ") exceeds original bill total (" + origTotal + ").");
         }
     }
 

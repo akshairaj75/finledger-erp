@@ -434,6 +434,11 @@ public class InvoiceServiceImpl implements InvoiceService {
                     .map(cfg -> cfg.getProductionCsid() != null && !cfg.getProductionCsid().isBlank())
                     .orElse(false);
             if (zatcaOnboarded) {
+                if (invoice.getDocType() == InvoiceDocType.CREDIT_NOTE
+                        && invoice.getOriginalInvoiceId() == null) {
+                    throw new BusinessException("ORIGINAL_INVOICE_REQUIRED",
+                            "Credit Note must reference an original invoice before posting when ZATCA is enabled.");
+                }
                 Company company = companyRepository.findById(companyId)
                         .orElseThrow(() -> new BusinessException("COMPANY_NOT_FOUND", "Company not found: " + companyId));
                 ZatcaValidator.validateInvoiceForZatca(invoice, company, customer);
@@ -958,6 +963,8 @@ public class InvoiceServiceImpl implements InvoiceService {
                         quotationRepository.save(q);
                     });
         }
+        // Clear delivery_note_id so uk_invoices_company_delivery_note permits re-invoicing the DN
+        invoice.setDeliveryNoteId(null);
     }
 
     @Override
@@ -1548,12 +1555,20 @@ public class InvoiceServiceImpl implements InvoiceService {
 
         for (InvoiceLineRequest lr : request.lines()) {
             if (lr.originalInvoiceLineId() == null) {
-                continue;
+                throw new BusinessException("ORIGINAL_LINE_REQUIRED",
+                        "When referencing original invoice " + original.getInvoiceNo()
+                                + ", every credit note line must reference an original invoice line.");
             }
             InvoiceLine origLine = originalLinesById.get(lr.originalInvoiceLineId());
             if (origLine == null) {
                 throw new BusinessException("ORIGINAL_LINE_NOT_FOUND",
                         "Original invoice line " + lr.originalInvoiceLineId() + " does not belong to invoice " + original.getInvoiceNo());
+            }
+            if (lr.unitPrice() != null && origLine.getUnitPrice() != null
+                    && lr.unitPrice().compareTo(origLine.getUnitPrice()) > 0) {
+                throw new BusinessException("CREDIT_PRICE_EXCEEDS_ORIGINAL",
+                        "Credit note unit price (" + lr.unitPrice() + ") for '" + origLine.getDescription()
+                                + "' exceeds original invoice unit price (" + origLine.getUnitPrice() + ").");
             }
             BigDecimal newTotal = requestedByOriginalLine
                     .getOrDefault(origLine.getId(), BigDecimal.ZERO)
@@ -1589,12 +1604,20 @@ public class InvoiceServiceImpl implements InvoiceService {
 
         for (InvoiceLine line : creditNote.getLines()) {
             if (line.getOriginalInvoiceLineId() == null) {
-                continue;
+                throw new BusinessException("ORIGINAL_LINE_REQUIRED",
+                        "When referencing original invoice " + original.getInvoiceNo()
+                                + ", every credit note line must reference an original invoice line.");
             }
             InvoiceLine origLine = originalLinesById.get(line.getOriginalInvoiceLineId());
             if (origLine == null) {
                 throw new BusinessException("ORIGINAL_LINE_NOT_FOUND",
                         "Original invoice line " + line.getOriginalInvoiceLineId() + " not found on invoice " + original.getInvoiceNo());
+            }
+            if (line.getUnitPrice() != null && origLine.getUnitPrice() != null
+                    && line.getUnitPrice().compareTo(origLine.getUnitPrice()) > 0) {
+                throw new BusinessException("CREDIT_PRICE_EXCEEDS_ORIGINAL",
+                        "Credit note unit price (" + line.getUnitPrice() + ") for '" + origLine.getDescription()
+                                + "' exceeds original invoice unit price (" + origLine.getUnitPrice() + ").");
             }
             BigDecimal newTotal = currentByOriginalLine
                     .getOrDefault(origLine.getId(), BigDecimal.ZERO)
@@ -1607,6 +1630,19 @@ public class InvoiceServiceImpl implements InvoiceService {
                         "Return quantity (" + newTotal.stripTrailingZeros().toPlainString() + ") for '" + origLine.getDescription()
                                 + "' exceeds remaining returnable quantity (" + remaining.stripTrailingZeros().toPlainString() + ").");
             }
+        }
+
+        BigDecimal alreadyCreditedAmt = invoiceRepository.sumCreditedAmountByOriginalInvoice(
+                companyId, original.getId(), creditNote.getId());
+        if (alreadyCreditedAmt == null) {
+            alreadyCreditedAmt = BigDecimal.ZERO;
+        }
+        BigDecimal currentTotal = creditNote.getTotal() != null ? creditNote.getTotal() : BigDecimal.ZERO;
+        BigDecimal origTotal = original.getTotal() != null ? original.getTotal() : BigDecimal.ZERO;
+        if (alreadyCreditedAmt.add(currentTotal).compareTo(origTotal) > 0) {
+            throw new BusinessException("CREDIT_AMOUNT_EXCEEDS_ORIGINAL",
+                    "Cumulative credited amount (" + alreadyCreditedAmt.add(currentTotal)
+                            + ") exceeds original invoice total (" + origTotal + ").");
         }
     }
 
