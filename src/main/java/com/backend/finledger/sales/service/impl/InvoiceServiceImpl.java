@@ -434,10 +434,16 @@ public class InvoiceServiceImpl implements InvoiceService {
                     .map(cfg -> cfg.getProductionCsid() != null && !cfg.getProductionCsid().isBlank())
                     .orElse(false);
             if (zatcaOnboarded) {
-                if (invoice.getDocType() == InvoiceDocType.CREDIT_NOTE
-                        && invoice.getOriginalInvoiceId() == null) {
-                    throw new BusinessException("ORIGINAL_INVOICE_REQUIRED",
-                            "Credit Note must reference an original invoice before posting when ZATCA is enabled.");
+                if (invoice.getDocType() == InvoiceDocType.CREDIT_NOTE) {
+                    if (invoice.getOriginalInvoiceId() == null) {
+                        throw new BusinessException("ORIGINAL_INVOICE_REQUIRED",
+                                "Credit Note must reference an original invoice before posting when ZATCA is enabled.");
+                    }
+                    String reason = invoice.getReturnReason() != null ? invoice.getReturnReason().trim() : "";
+                    if (reason.length() < 3) {
+                        throw new BusinessException("RETURN_REASON_REQUIRED",
+                                "Credit Note requires a return reason (at least 3 characters) for ZATCA KSA-10 before posting.");
+                    }
                 }
                 Company company = companyRepository.findById(companyId)
                         .orElseThrow(() -> new BusinessException("COMPANY_NOT_FOUND", "Company not found: " + companyId));
@@ -753,9 +759,10 @@ public class InvoiceServiceImpl implements InvoiceService {
 
         if (invoice.getZatcaStatus() == ZatcaStatus.CLEARED
                 || invoice.getZatcaStatus() == ZatcaStatus.REPORTED
-                || invoice.getZatcaStatus() == ZatcaStatus.WARNING) {
+                || invoice.getZatcaStatus() == ZatcaStatus.WARNING
+                || invoice.getZatcaStatus() == ZatcaStatus.PENDING_RECONCILIATION) {
             throw new BusinessException("ZATCA_VOID_FORBIDDEN",
-                    "Cannot void a ZATCA-submitted document. Issue a Credit Note (381) instead.");
+                    "Cannot void a ZATCA-submitted or pending-reconciliation document. Issue a Credit Note (381) instead.");
         }
 
         if (invoice.getStatus() == InvoiceStatus.DRAFT) {
