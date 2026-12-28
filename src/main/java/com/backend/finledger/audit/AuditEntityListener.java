@@ -101,17 +101,30 @@ public class AuditEntityListener {
         ACTION_OVERRIDE.remove();
     }
 
+    /**
+     * Clears all ThreadLocal audit state for the current thread.
+     * Must be invoked at request boundaries to prevent pooled worker-thread leaks.
+     */
+    public static void clear() {
+        PRE_IMAGE_CACHE.remove();
+        ACTION_OVERRIDE.remove();
+    }
+
+    private static void cachePreImage(Object entity) {
+        Map<Object, String> cache = PRE_IMAGE_CACHE.get();
+        if (cache.size() >= MAX_PRE_IMAGE_CACHE) {
+            cache.clear();
+        }
+        cache.put(entity, toJson(entity));
+    }
+
     @PostLoad
     public void onPostLoad(Object entity) {
         if (isExcluded(entity)) {
             return;
         }
         try {
-            Map<Object, String> cache = PRE_IMAGE_CACHE.get();
-            if (cache.size() >= MAX_PRE_IMAGE_CACHE) {
-                cache.clear();
-            }
-            cache.put(entity, toJson(entity));
+            cachePreImage(entity);
         } catch (Exception e) {
             log.trace("Could not capture pre-image for audit: {}", e.getMessage());
         }
@@ -173,11 +186,7 @@ public class AuditEntityListener {
             return;
         }
         try {
-            Map<Object, String> cache = PRE_IMAGE_CACHE.get();
-            if (cache.size() >= MAX_PRE_IMAGE_CACHE) {
-                cache.clear();
-            }
-            cache.put(entity, toJson(entity));
+            cachePreImage(entity);
         } catch (Exception e) {
             log.trace("Could not capture pre-remove image for audit: {}", e.getMessage());
         }
