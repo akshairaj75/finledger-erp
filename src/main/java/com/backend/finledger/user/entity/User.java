@@ -38,6 +38,9 @@ public class User extends BaseEntity {
     @Column(name = "status", nullable = false, length = 20)
     private UserStatus status = UserStatus.ACTIVE;
 
+    @Column(name = "is_super_admin", nullable = false)
+    private boolean isSuperAdmin = false;
+
     @Column(name = "failed_attempts", nullable = false, columnDefinition = "tinyint")
     private Byte failedAttempts = 0;
 
@@ -124,6 +127,14 @@ public class User extends BaseEntity {
 
     public void setRoles(Set<Role> roles) {
         this.roles = roles;
+    }
+
+    public boolean isSuperAdmin() {
+        return isSuperAdmin;
+    }
+
+    public void setSuperAdmin(boolean superAdmin) {
+        isSuperAdmin = superAdmin;
     }
 }
 

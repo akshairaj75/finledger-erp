@@ -7,6 +7,11 @@ public record AuthResponse(
     String accessToken,
     String refreshToken,
     UserDto user,
-    Set<String> permissions
-) {}
+    Set<String> permissions,
+    Long impersonatedBy
+) {
+    public AuthResponse(String accessToken, String refreshToken, UserDto user, Set<String> permissions) {
+        this(accessToken, refreshToken, user, permissions, null);
+    }
+}
 

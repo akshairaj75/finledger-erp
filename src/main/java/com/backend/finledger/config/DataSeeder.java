@@ -30,6 +30,7 @@ import com.backend.finledger.user.entity.*;
 import com.backend.finledger.user.repository.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -63,6 +64,18 @@ public class DataSeeder implements ApplicationRunner {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.core.env.Environment environment;
+
+    @Value("${finledger.super-admin.enabled:true}")
+    private boolean superAdminEnabled;
+
+    @Value("${finledger.super-admin.email:}")
+    private String superAdminEmail;
+
+    @Value("${finledger.super-admin.password:}")
+    private String superAdminPassword;
+
+    @Value("${finledger.super-admin.full-name:Developer Super Admin}")
+    private String superAdminFullName;
 
     public DataSeeder(
             CurrencyRepository currencyRepository,
@@ -108,6 +121,7 @@ public class DataSeeder implements ApplicationRunner {
         if (!isProdProfile()) {
             seedAdminUser(defaultCompany, roles.get("ADMIN"));
         }
+        seedSuperAdminUser(defaultCompany);
         seedChartOfAccounts(defaultCompany);
         seedTaxRates(defaultCompany);
         seedFiscalYearAndPeriods(defaultCompany);
@@ -376,6 +390,51 @@ public class DataSeeder implements ApplicationRunner {
             userRepository.save(admin);
             log.info("Default admin user created: admin@finledger.com / password");
         }
+    }
+
+    private void seedSuperAdminUser(Company defaultCompany) {
+        if (!superAdminEnabled || superAdminEmail == null || superAdminEmail.isBlank()
+                || superAdminPassword == null || superAdminPassword.isBlank()) {
+            log.info("Developer Super Admin seeding skipped (disabled or credentials not configured).");
+            return;
+        }
+        String normalizedEmail = superAdminEmail.trim().toLowerCase(Locale.ROOT);
+        userRepository.findByEmail(normalizedEmail).ifPresentOrElse(existing -> {
+            boolean changed = false;
+            if (!existing.isSuperAdmin()) {
+                existing.setSuperAdmin(true);
+                changed = true;
+            }
+            if (existing.getStatus() != UserStatus.ACTIVE) {
+                existing.setStatus(UserStatus.ACTIVE);
+                changed = true;
+            }
+            if (existing.getFailedAttempts() == null || existing.getFailedAttempts() != 0) {
+                existing.setFailedAttempts((byte) 0);
+                changed = true;
+            }
+            if (!passwordEncoder.matches(superAdminPassword, existing.getPasswordHash())) {
+                existing.setPasswordHash(passwordEncoder.encode(superAdminPassword));
+                changed = true;
+            }
+            if (changed) {
+                userRepository.save(existing);
+                log.info("Developer Super Admin user synced: {}", normalizedEmail);
+            }
+        }, () -> {
+            User superAdmin = new User();
+            superAdmin.setCompanyId(defaultCompany.getId());
+            superAdmin.setEmail(normalizedEmail);
+            superAdmin.setPasswordHash(passwordEncoder.encode(superAdminPassword));
+            superAdmin.setFullName(superAdminFullName != null && !superAdminFullName.isBlank()
+                    ? superAdminFullName.trim()
+                    : "Developer Super Admin");
+            superAdmin.setStatus(UserStatus.ACTIVE);
+            superAdmin.setFailedAttempts((byte) 0);
+            superAdmin.setSuperAdmin(true);
+            userRepository.save(superAdmin);
+            log.info("Developer Super Admin user created: {}", normalizedEmail);
+        });
     }
 
     private void seedChartOfAccounts(Company company) {

@@ -40,6 +40,12 @@ public final class CurrentUser {
         return getRequiredPrincipal().getEmail();
     }
 
+    public static boolean isSuperAdmin() {
+        return getPrincipal()
+                .map(UserPrincipal::isSuperAdmin)
+                .orElse(false);
+    }
+
     public static boolean hasAuthority(String authority) {
         return getPrincipal()
                 .map(p -> p.getPermissions() != null && p.getPermissions().contains(authority))

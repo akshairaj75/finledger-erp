@@ -18,6 +18,7 @@ import java.util.stream.Collectors;
 public interface UserMapper {
 
     @Mapping(target = "roles", source = "roles", qualifiedByName = "rolesToNames")
+    @Mapping(target = "isSuperAdmin", source = "superAdmin")
     UserDto toDto(User user);
 
     @Mapping(target = "permissions", source = "permissions", qualifiedByName = "permissionsToCodes")

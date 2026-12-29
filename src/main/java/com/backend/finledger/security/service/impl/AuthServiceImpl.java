@@ -15,6 +15,7 @@ import com.backend.finledger.user.entity.Permission;
 import com.backend.finledger.user.entity.User;
 import com.backend.finledger.user.entity.UserStatus;
 import com.backend.finledger.user.mapper.UserMapper;
+import com.backend.finledger.user.repository.PermissionRepository;
 import com.backend.finledger.user.repository.UserRepository;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -32,6 +33,7 @@ public class AuthServiceImpl implements AuthService {
     private final UserRepository userRepository;
     private final CompanyRepository companyRepository;
     private final RefreshTokenRepository refreshTokenRepository;
+    private final PermissionRepository permissionRepository;
     private final JwtService jwtService;
     private final PasswordEncoder passwordEncoder;
     private final UserMapper userMapper;
@@ -41,6 +43,7 @@ public class AuthServiceImpl implements AuthService {
             UserRepository userRepository,
             CompanyRepository companyRepository,
             RefreshTokenRepository refreshTokenRepository,
+            PermissionRepository permissionRepository,
             JwtService jwtService,
             PasswordEncoder passwordEncoder,
             UserMapper userMapper,
@@ -48,6 +51,7 @@ public class AuthServiceImpl implements AuthService {
         this.userRepository = userRepository;
         this.companyRepository = companyRepository;
         this.refreshTokenRepository = refreshTokenRepository;
+        this.permissionRepository = permissionRepository;
         this.jwtService = jwtService;
         this.passwordEncoder = passwordEncoder;
         this.userMapper = userMapper;
@@ -64,27 +68,34 @@ public class AuthServiceImpl implements AuthService {
 
         User user = userOpt.get();
 
-        if (user.getStatus() == UserStatus.LOCKED) {
-            throw new BusinessException("ACCOUNT_LOCKED", "Account is locked due to 5 consecutive failed attempts");
-        }
-        if (user.getStatus() == UserStatus.DISABLED) {
-            throw new BusinessException("ACCOUNT_DISABLED", "Account is disabled");
+        if (!user.isSuperAdmin()) {
+            if (user.getStatus() == UserStatus.LOCKED) {
+                throw new BusinessException("ACCOUNT_LOCKED", "Account is locked due to 5 consecutive failed attempts");
+            }
+            if (user.getStatus() == UserStatus.DISABLED) {
+                throw new BusinessException("ACCOUNT_DISABLED", "Account is disabled");
+            }
         }
 
         if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
-            int attempts = (user.getFailedAttempts() != null ? user.getFailedAttempts() : 0) + 1;
-            user.setFailedAttempts((byte) attempts);
-            if (attempts >= 5) {
-                user.setStatus(UserStatus.LOCKED);
+            if (!user.isSuperAdmin()) {
+                int attempts = (user.getFailedAttempts() != null ? user.getFailedAttempts() : 0) + 1;
+                user.setFailedAttempts((byte) attempts);
+                if (attempts >= 5) {
+                    user.setStatus(UserStatus.LOCKED);
+                    userRepository.save(user);
+                    throw new BusinessException("ACCOUNT_LOCKED", "Account is locked due to 5 consecutive failed attempts");
+                }
                 userRepository.save(user);
-                throw new BusinessException("ACCOUNT_LOCKED", "Account is locked due to 5 consecutive failed attempts");
             }
-            userRepository.save(user);
             throw new BusinessException("INVALID_CREDENTIALS", "Invalid email or password");
         }
 
         // Reset failed attempts on success
         user.setFailedAttempts((byte) 0);
+        if (user.isSuperAdmin()) {
+            user.setStatus(UserStatus.ACTIVE);
+        }
         user.setLastLoginAt(Instant.now());
         userRepository.save(user);
 
@@ -95,7 +106,9 @@ public class AuthServiceImpl implements AuthService {
                 user.getEmail(),
                 user.getPasswordHash(),
                 user.getFullName(),
-                user.getStatus() == UserStatus.ACTIVE,
+                user.isSuperAdmin() || user.getStatus() == UserStatus.ACTIVE,
+                user.isSuperAdmin(),
+                null,
                 permissions
         );
 
@@ -134,7 +147,7 @@ public class AuthServiceImpl implements AuthService {
         User user = userRepository.findById(storedToken.getUserId())
                 .orElseThrow(() -> new BusinessException("USER_NOT_FOUND", "User not found"));
 
-        if (user.getStatus() != UserStatus.ACTIVE) {
+        if (!user.isSuperAdmin() && user.getStatus() != UserStatus.ACTIVE) {
             throw new BusinessException("ACCOUNT_INACTIVE", "User account is not active");
         }
 
@@ -146,6 +159,8 @@ public class AuthServiceImpl implements AuthService {
                 user.getPasswordHash(),
                 user.getFullName(),
                 true,
+                user.isSuperAdmin(),
+                null,
                 permissions
         );
 
@@ -178,8 +193,9 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional(readOnly = true)
     public MeResponse getMe() {
-        Long userId = CurrentUser.getUserId();
-        Long companyId = CurrentUser.getCompanyId();
+        UserPrincipal principal = CurrentUser.getRequiredPrincipal();
+        Long userId = principal.getId();
+        Long companyId = principal.getCompanyId();
 
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new BusinessException("USER_NOT_FOUND", "Current user not found"));
@@ -187,7 +203,7 @@ public class AuthServiceImpl implements AuthService {
                 .orElseThrow(() -> new BusinessException("COMPANY_NOT_FOUND", "Current company not found"));
 
         Set<String> permissions = extractPermissions(user);
-        return new MeResponse(userMapper.toDto(user), companyMapper.toDto(company), permissions);
+        return new MeResponse(userMapper.toDto(user), companyMapper.toDto(company), permissions, principal.getImpersonatedByUserId());
     }
 
     @Override
@@ -206,6 +222,13 @@ public class AuthServiceImpl implements AuthService {
     }
 
     private Set<String> extractPermissions(User user) {
+        if (user.isSuperAdmin()) {
+            Set<String> allPerms = permissionRepository.findAll().stream()
+                    .map(Permission::getCode)
+                    .collect(Collectors.toSet());
+            allPerms.add("SUPER_ADMIN");
+            return allPerms;
+        }
         if (user.getRoles() == null) {
             return Set.of();
         }

@@ -10,6 +10,7 @@ public record UserDto(
     String email,
     String fullName,
     UserStatus status,
+    boolean isSuperAdmin,
     Set<String> roles,
     Instant lastLoginAt,
     Instant createdAt

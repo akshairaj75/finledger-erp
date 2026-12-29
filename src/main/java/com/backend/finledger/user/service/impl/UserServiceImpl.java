@@ -51,7 +51,10 @@ public class UserServiceImpl implements UserService {
     @PreAuthorize("hasAuthority('USER_VIEW') or hasAuthority('SETTINGS_EDIT')")
     public PageResponse<UserDto> getUsers(Pageable pageable) {
         Long companyId = CurrentUser.getCompanyId();
-        return PageResponse.from(userRepository.findByCompanyId(companyId, pageable).map(userMapper::toDto));
+        var page = CurrentUser.isSuperAdmin()
+                ? userRepository.findByCompanyId(companyId, pageable)
+                : userRepository.findByCompanyIdAndIsSuperAdminFalse(companyId, pageable);
+        return PageResponse.from(page.map(userMapper::toDto));
     }
 
     @Override
@@ -61,6 +64,7 @@ public class UserServiceImpl implements UserService {
         Long companyId = CurrentUser.getCompanyId();
         User user = userRepository.findById(id)
                 .filter(u -> u.getCompanyId().equals(companyId))
+                .filter(u -> CurrentUser.isSuperAdmin() || !u.isSuperAdmin())
                 .orElseThrow(() -> new BusinessException("USER_NOT_FOUND", "User not found with id: " + id));
         return userMapper.toDto(user);
     }
@@ -100,6 +104,10 @@ public class UserServiceImpl implements UserService {
         User user = userRepository.findById(id)
                 .filter(u -> u.getCompanyId().equals(companyId))
                 .orElseThrow(() -> new BusinessException("USER_NOT_FOUND", "User not found with id: " + id));
+
+        if (user.isSuperAdmin() && !CurrentUser.isSuperAdmin()) {
+            throw new BusinessException("FORBIDDEN_SUPER_ADMIN_MODIFICATION", "Company administrators cannot modify a Super Admin account");
+        }
 
         user.setFullName(request.fullName().trim());
         if (request.status() != null) {
@@ -145,6 +153,9 @@ public class UserServiceImpl implements UserService {
     @PreAuthorize("hasAuthority('ROLE_EDIT') or hasAuthority('SETTINGS_EDIT')")
     public RoleDto createRole(RoleRequest request) {
         Long companyId = CurrentUser.getCompanyId();
+        if ("SUPER_ADMIN".equalsIgnoreCase(request.name().trim()) && !CurrentUser.isSuperAdmin()) {
+            throw new BusinessException("FORBIDDEN_ROLE_NAME", "SUPER_ADMIN is a reserved platform role");
+        }
         if (roleRepository.findByCompanyIdAndName(companyId, request.name()).isPresent()) {
             throw new BusinessException("ROLE_NAME_EXISTS", "A role named " + request.name() + " already exists in this company");
         }
@@ -167,6 +178,9 @@ public class UserServiceImpl implements UserService {
     @PreAuthorize("hasAuthority('ROLE_EDIT') or hasAuthority('SETTINGS_EDIT')")
     public RoleDto updateRole(Long id, RoleRequest request) {
         Long companyId = CurrentUser.getCompanyId();
+        if ("SUPER_ADMIN".equalsIgnoreCase(request.name().trim()) && !CurrentUser.isSuperAdmin()) {
+            throw new BusinessException("FORBIDDEN_ROLE_NAME", "SUPER_ADMIN is a reserved platform role");
+        }
         Role role = roleRepository.findById(id)
                 .filter(r -> r.getCompanyId().equals(companyId))
                 .orElseThrow(() -> new BusinessException("ROLE_NOT_FOUND", "Role not found with id: " + id));

@@ -12,6 +12,7 @@ import java.util.Optional;
 public interface UserRepository extends JpaRepository<User, Long> {
     Optional<User> findByEmail(String email);
     Page<User> findByCompanyId(Long companyId, Pageable pageable);
+    Page<User> findByCompanyIdAndIsSuperAdminFalse(Long companyId, Pageable pageable);
     boolean existsByEmail(String email);
 }
 

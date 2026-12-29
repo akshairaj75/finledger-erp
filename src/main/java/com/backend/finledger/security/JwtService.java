@@ -44,16 +44,19 @@ public class JwtService {
         Instant now = Instant.now();
         Instant expiry = now.plus(accessTokenDuration);
 
-        return Jwts.builder()
+        var builder = Jwts.builder()
                 .subject(principal.getEmail())
                 .claim("userId", principal.getId())
                 .claim("companyId", principal.getCompanyId())
                 .claim("fullName", principal.getFullName())
+                .claim("superAdmin", principal.isSuperAdmin())
                 .claim("permissions", new ArrayList<>(principal.getPermissions()))
                 .issuedAt(Date.from(now))
-                .expiration(Date.from(expiry))
-                .signWith(key)
-                .compact();
+                .expiration(Date.from(expiry));
+        if (principal.getImpersonatedByUserId() != null) {
+            builder.claim("impersonatedBy", principal.getImpersonatedByUserId());
+        }
+        return builder.signWith(key).compact();
     }
 
     public String generateRefreshTokenValue() {
@@ -102,10 +105,16 @@ public class JwtService {
             }
             String email = claims.getSubject();
             String fullName = claims.get("fullName", String.class);
+            Boolean superAdminClaim = claims.get("superAdmin", Boolean.class);
+            boolean superAdmin = Boolean.TRUE.equals(superAdminClaim);
+            Long impersonatedBy = claims.get("impersonatedBy", Long.class);
+            if (impersonatedBy == null && claims.get("impersonatedBy") instanceof Number num) {
+                impersonatedBy = num.longValue();
+            }
             List<String> permList = claims.get("permissions", List.class);
             Set<String> permissions = permList != null ? new HashSet<>(permList) : Collections.emptySet();
 
-            return new UserPrincipal(userId, companyId, email, "", fullName, true, permissions);
+            return new UserPrincipal(userId, companyId, email, "", fullName, true, superAdmin, impersonatedBy, permissions);
         });
     }
 }

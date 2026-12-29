@@ -21,20 +21,33 @@ public class UserPrincipal implements UserDetails {
     private final String password;
     private final String fullName;
     private final boolean active;
+    private final boolean superAdmin;
+    private final Long impersonatedByUserId;
     private final Set<String> permissions;
     private final Collection<? extends GrantedAuthority> authorities;
 
     public UserPrincipal(Long id, Long companyId, String email, String password, String fullName, boolean active, Set<String> permissions) {
+        this(id, companyId, email, password, fullName, active, false, null, permissions);
+    }
+
+    public UserPrincipal(Long id, Long companyId, String email, String password, String fullName, boolean active, boolean superAdmin, Long impersonatedByUserId, Set<String> permissions) {
         this.id = id;
         this.companyId = companyId;
         this.email = email;
         this.password = password;
         this.fullName = fullName;
         this.active = active;
+        this.superAdmin = superAdmin;
+        this.impersonatedByUserId = impersonatedByUserId;
         this.permissions = permissions != null ? permissions : Collections.emptySet();
-        this.authorities = this.permissions.stream()
+        Set<GrantedAuthority> auths = this.permissions.stream()
                 .map(SimpleGrantedAuthority::new)
-                .collect(Collectors.toUnmodifiableSet());
+                .collect(Collectors.toSet());
+        if (this.superAdmin) {
+            auths.add(new SimpleGrantedAuthority("SUPER_ADMIN"));
+            auths.add(new SimpleGrantedAuthority("ROLE_SUPER_ADMIN"));
+        }
+        this.authorities = Collections.unmodifiableSet(auths);
     }
 
     public Long getId() {
@@ -55,6 +68,14 @@ public class UserPrincipal implements UserDetails {
 
     public Set<String> getPermissions() {
         return permissions;
+    }
+
+    public boolean isSuperAdmin() {
+        return superAdmin;
+    }
+
+    public Long getImpersonatedByUserId() {
+        return impersonatedByUserId;
     }
 
     @Override

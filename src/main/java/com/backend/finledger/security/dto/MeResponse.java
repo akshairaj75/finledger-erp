@@ -7,6 +7,11 @@ import java.util.Set;
 public record MeResponse(
     UserDto user,
     CompanyDto company,
-    Set<String> permissions
-) {}
+    Set<String> permissions,
+    Long impersonatedBy
+) {
+    public MeResponse(UserDto user, CompanyDto company, Set<String> permissions) {
+        this(user, company, permissions, null);
+    }
+}
 
