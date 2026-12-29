@@ -87,19 +87,41 @@ public class ZatcaOnboardingService {
 
     @Transactional
     public ZatcaStatusResponse onboard(Long companyId, String otp) {
+        return onboard(companyId, otp, null);
+    }
+
+    @Transactional
+    public ZatcaStatusResponse onboard(Long companyId, String otp, ZatcaEnvironment requestedEnv) {
         if (otp == null || otp.isBlank()) {
             throw new BusinessException("ZATCA_OTP_REQUIRED", "ZATCA OTP is required for onboarding");
         }
         Company company = companyRepository.findById(companyId)
                 .orElseThrow(() -> new BusinessException("COMPANY_NOT_FOUND", "Company not found: " + companyId));
 
-        ZatcaEnvironment env = properties.getEnvironment();
         ZatcaConfig config = configRepository.findByCompanyIdForUpdate(companyId)
                 .orElseGet(() -> {
                     ZatcaConfig c = new ZatcaConfig();
                     c.setCompanyId(companyId);
+                    c.setEnvironment(null);
                     return c;
                 });
+
+        ZatcaEnvironment env = requestedEnv != null
+                ? requestedEnv
+                : (config.getEnvironment() != null ? config.getEnvironment() : properties.getEnvironment());
+
+        if (env == ZatcaEnvironment.PRODUCTION) {
+            String key = properties.getEncryptionKey();
+            if (key == null || key.isBlank() || ZatcaProperties.DEFAULT_PLACEHOLDER_KEY.equals(key.trim())) {
+                throw new BusinessException("ZATCA_ENCRYPTION_KEY_REQUIRED",
+                        "finledger.zatca.encryption-key must be set to a strong non-default secret for PRODUCTION");
+            }
+        }
+
+        if (config.getId() != null && config.getEnvironment() != null && config.getEnvironment() != env) {
+            config.setIcvCounter(0L);
+            config.setLastInvoiceHash(ZatcaConfig.INITIAL_PIH);
+        }
         config.setEnvironment(env);
 
         ZatcaCsrService.CsrGenerationResult csrResult = csrService.generateCsr(company, env);

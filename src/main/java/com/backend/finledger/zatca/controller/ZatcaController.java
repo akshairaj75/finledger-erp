@@ -1,10 +1,12 @@
 package com.backend.finledger.zatca.controller;
 
 import com.backend.finledger.security.CurrentUser;
+import com.backend.finledger.zatca.entity.ZatcaEnvironment;
 import com.backend.finledger.zatca.service.ZatcaOnboardingService;
 import com.backend.finledger.zatca.service.ZatcaOnboardingService.ZatcaStatusResponse;
 
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -17,7 +19,7 @@ public class ZatcaController {
 
     private final ZatcaOnboardingService onboardingService;
 
-    public record OnboardRequest(String otp) {}
+    public record OnboardRequest(String otp, ZatcaEnvironment environment) {}
 
     public ZatcaController(ZatcaOnboardingService onboardingService) {
         this.onboardingService = onboardingService;
@@ -28,7 +30,11 @@ public class ZatcaController {
     public ResponseEntity<ZatcaStatusResponse> onboard(@RequestBody OnboardRequest request) {
         Long companyId = CurrentUser.getCompanyId();
         String otp = request != null ? request.otp() : null;
-        return ResponseEntity.ok(onboardingService.onboard(companyId, otp));
+        ZatcaEnvironment env = request != null ? request.environment() : null;
+        if (env != null && !CurrentUser.isSuperAdmin()) {
+            throw new AccessDeniedException("Only Super Admin can select or change the ZATCA environment");
+        }
+        return ResponseEntity.ok(onboardingService.onboard(companyId, otp, env));
     }
 
     @PostMapping("/renew")

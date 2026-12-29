@@ -1,22 +1,34 @@
 package com.finledger.zatca;
 
+import com.backend.finledger.common.BusinessException;
 import com.backend.finledger.company.entity.Company;
+import com.backend.finledger.company.repository.CompanyRepository;
 import com.backend.finledger.sales.entity.Customer;
 import com.backend.finledger.sales.entity.Invoice;
 import com.backend.finledger.sales.entity.InvoiceDocType;
 import com.backend.finledger.sales.entity.InvoiceLine;
 import com.backend.finledger.sales.entity.ZatcaInvoiceType;
+import com.backend.finledger.security.UserPrincipal;
 import com.backend.finledger.tax.entity.TaxRate;
 import com.backend.finledger.tax.entity.TaxType;
+import com.backend.finledger.zatca.client.ZatcaApiClient;
+import com.backend.finledger.zatca.client.ZatcaSubmissionResult;
 import com.backend.finledger.zatca.config.ZatcaProperties;
+import com.backend.finledger.zatca.controller.ZatcaController;
 import com.backend.finledger.zatca.crypto.ZatcaCryptoUtil;
 import com.backend.finledger.zatca.csr.ZatcaCsrService;
 import com.backend.finledger.zatca.entity.ZatcaConfig;
 import com.backend.finledger.zatca.entity.ZatcaEnvironment;
 import com.backend.finledger.zatca.qr.ZatcaTlvQrGenerator;
+import com.backend.finledger.zatca.repository.ZatcaConfigRepository;
+import com.backend.finledger.zatca.service.ZatcaOnboardingService;
 import com.backend.finledger.zatca.signing.ZatcaXmlSigner;
 import com.backend.finledger.zatca.xml.ZatcaUblXmlBuilder;
 import com.backend.finledger.zatca.xml.ZatcaUblXmlBuilder.ZatcaInvoiceTypeCode;
+import org.mockito.Mockito;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import org.bouncycastle.asn1.ASN1OctetString;
 import org.bouncycastle.asn1.ASN1Primitive;
@@ -54,8 +66,12 @@ import java.util.Date;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 class ZatcaPhase2UnitTest {
 
@@ -512,5 +528,130 @@ class ZatcaPhase2UnitTest {
         String stdXml = builder.buildInvoiceXml(simplifiedOverride, company, b2bCustomer,
                 Map.of(1L, std), 1L, ZatcaConfig.INITIAL_PIH);
         assertTrue(stdXml.contains("<cbc:InvoiceTypeCode name=\"0100000\">388</cbc:InvoiceTypeCode>"));
+    }
+
+    @Test
+    void onboardingSupportsExplicitEnvironmentAndResetsChainOnEnvironmentSwitch() throws Exception {
+        Company company = new Company();
+        company.setId(1L);
+        company.setLegalName("FinLedger Co");
+        company.setTrn("399999999900003");
+        company.setCrNumber("1010010000");
+        company.setStreetName("King Fahd Rd");
+        company.setBuildingNumber("1234");
+        company.setDistrict("Olaya");
+        company.setCity("Riyadh");
+        company.setPostalCode("12345");
+        company.setCountryCode("SA");
+
+        ZatcaProperties props = new ZatcaProperties();
+        props.setEnvironment(ZatcaEnvironment.SANDBOX);
+        props.setEncryptionKey("test-strong-32-byte-encryption-k");
+
+        ZatcaConfigRepository configRepo = Mockito.mock(ZatcaConfigRepository.class);
+        CompanyRepository companyRepo = Mockito.mock(CompanyRepository.class);
+        ZatcaApiClient apiClient = Mockito.mock(ZatcaApiClient.class);
+
+        when(companyRepo.findById(1L)).thenReturn(Optional.of(company));
+        when(configRepo.save(any(ZatcaConfig.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        ZatcaCsrService csrService = new ZatcaCsrService();
+        KeyPair kp = csrService.generateSecp256k1KeyPair();
+        X500Name issuer = new X500Name("CN=ZATCA-Test");
+        ContentSigner cs = new JcaContentSignerBuilder("SHA256withECDSA")
+                .setProvider(BouncyCastleProvider.PROVIDER_NAME)
+                .build(kp.getPrivate());
+        X509Certificate cert = new JcaX509CertificateConverter()
+                .setProvider(BouncyCastleProvider.PROVIDER_NAME)
+                .getCertificate(new JcaX509v3CertificateBuilder(
+                        issuer, BigInteger.ONE,
+                        Date.from(Instant.now().minusSeconds(60)),
+                        Date.from(Instant.now().plusSeconds(86400)),
+                        issuer, kp.getPublic()).build(cs));
+        String certB64 = Base64.getEncoder().encodeToString(cert.getEncoded());
+
+        when(apiClient.requestComplianceCsid(eq(ZatcaEnvironment.SIMULATION), eq("123345"), anyString()))
+                .thenReturn(new ZatcaApiClient.CsidResponse("req-sim", certB64, "sec-sim", "OK"));
+        when(apiClient.submitComplianceInvoice(eq(ZatcaEnvironment.SIMULATION), anyString(), anyString(),
+                anyString(), anyString(), anyString()))
+                .thenReturn(new ZatcaSubmissionResult("PASS", "CLEARED", null, null, List.of(), List.of(), "{}"));
+        when(apiClient.requestProductionCsid(eq(ZatcaEnvironment.SIMULATION), anyString(), anyString(), eq("req-sim")))
+                .thenReturn(new ZatcaApiClient.CsidResponse("prod-sim", certB64, "psec-sim", "OK"));
+
+        ZatcaOnboardingService service = new ZatcaOnboardingService(
+                configRepo, companyRepo, props, new ZatcaCryptoUtil(props), csrService,
+                new ZatcaUblXmlBuilder(), new ZatcaXmlSigner(), new ZatcaTlvQrGenerator(), apiClient
+        );
+
+        ZatcaConfig existing = new ZatcaConfig();
+        existing.setId(10L);
+        existing.setCompanyId(1L);
+        existing.setEnvironment(ZatcaEnvironment.SANDBOX);
+        existing.setIcvCounter(42L);
+        existing.setLastInvoiceHash("old-sandbox-hash");
+        when(configRepo.findByCompanyIdForUpdate(1L)).thenReturn(Optional.of(existing));
+
+        ZatcaOnboardingService.ZatcaStatusResponse status =
+                service.onboard(1L, "123345", ZatcaEnvironment.SIMULATION);
+
+        assertEquals(ZatcaEnvironment.SIMULATION, status.environment());
+        assertEquals(0L, existing.getIcvCounter());
+        assertEquals(ZatcaConfig.INITIAL_PIH, existing.getLastInvoiceHash());
+        verify(apiClient).requestComplianceCsid(eq(ZatcaEnvironment.SIMULATION), eq("123345"), anyString());
+    }
+
+    @Test
+    void onboardingToProductionRejectsDefaultPlaceholderEncryptionKey() {
+        Company company = new Company();
+        company.setId(1L);
+
+        ZatcaProperties props = new ZatcaProperties();
+        props.setEnvironment(ZatcaEnvironment.SANDBOX);
+
+        ZatcaConfigRepository configRepo = Mockito.mock(ZatcaConfigRepository.class);
+        CompanyRepository companyRepo = Mockito.mock(CompanyRepository.class);
+        when(companyRepo.findById(1L)).thenReturn(Optional.of(company));
+        when(configRepo.findByCompanyIdForUpdate(1L)).thenReturn(Optional.empty());
+
+        ZatcaOnboardingService service = new ZatcaOnboardingService(
+                configRepo, companyRepo, props, new ZatcaCryptoUtil(props), new ZatcaCsrService(),
+                new ZatcaUblXmlBuilder(), new ZatcaXmlSigner(), new ZatcaTlvQrGenerator(),
+                Mockito.mock(ZatcaApiClient.class)
+        );
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.onboard(1L, "123345", ZatcaEnvironment.PRODUCTION));
+        assertEquals("ZATCA_ENCRYPTION_KEY_REQUIRED", ex.getCode());
+    }
+
+    @Test
+    void zatcaControllerRestrictsEnvironmentSelectionToSuperAdmin() {
+        ZatcaOnboardingService onboardingService = Mockito.mock(ZatcaOnboardingService.class);
+        ZatcaController controller = new ZatcaController(onboardingService);
+
+        try {
+            UserPrincipal regularAdmin = new UserPrincipal(
+                    1L, 1L, "admin@test.com", "pw", "Regular Admin", true, false,
+                    null, Set.of("SETTINGS_EDIT", "COMPANY_EDIT"));
+            SecurityContextHolder.getContext().setAuthentication(
+                    new UsernamePasswordAuthenticationToken(regularAdmin, null, regularAdmin.getAuthorities()));
+
+            assertThrows(AccessDeniedException.class, () ->
+                    controller.onboard(new ZatcaController.OnboardRequest("123345", ZatcaEnvironment.SIMULATION)));
+
+            controller.onboard(new ZatcaController.OnboardRequest("123345", null));
+            verify(onboardingService).onboard(1L, "123345", null);
+
+            UserPrincipal superAdmin = new UserPrincipal(
+                    2L, 1L, "super@test.com", "pw", "Super Admin", true, true,
+                    null, Set.of("SUPER_ADMIN", "SETTINGS_EDIT"));
+            SecurityContextHolder.getContext().setAuthentication(
+                    new UsernamePasswordAuthenticationToken(superAdmin, null, superAdmin.getAuthorities()));
+
+            controller.onboard(new ZatcaController.OnboardRequest("123345", ZatcaEnvironment.SIMULATION));
+            verify(onboardingService).onboard(1L, "123345", ZatcaEnvironment.SIMULATION);
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
     }
 }
