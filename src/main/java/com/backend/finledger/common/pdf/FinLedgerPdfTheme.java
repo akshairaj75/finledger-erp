@@ -79,8 +79,8 @@ public final class FinLedgerPdfTheme {
     public static final Font FONT_FOOTER      = FontFactory.getFont(FontFactory.HELVETICA, 7.5f, TEXT_MUTED);
 
     // Embedded Arabic Unicode Fonts (IDENTITY_H for OpenPDF RTL + ArabicLigaturizer)
-    private static final BaseFont AR_REGULAR_BASE = loadArabicBaseFont("/fonts/Amiri-Regular.ttf");
-    private static final BaseFont AR_BOLD_BASE    = loadArabicBaseFont("/fonts/Amiri-Bold.ttf");
+    private static final BaseFont AR_REGULAR_BASE = loadArabicBaseFont("/fonts/Almarai-Regular.ttf");
+    private static final BaseFont AR_BOLD_BASE    = loadArabicBaseFont("/fonts/Almarai-Bold.ttf");
 
     public static final Font FONT_AR_TITLE      = arabicFont(AR_BOLD_BASE, 14f, TEXT_PRIMARY, Font.BOLD);
     public static final Font FONT_AR_COMPANY    = arabicFont(AR_BOLD_BASE, 12f, TEXT_PRIMARY, Font.BOLD);
