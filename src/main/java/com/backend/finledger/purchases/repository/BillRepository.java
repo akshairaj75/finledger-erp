@@ -1,6 +1,7 @@
 package com.backend.finledger.purchases.repository;
 
 import com.backend.finledger.purchases.entity.Bill;
+import com.backend.finledger.purchases.entity.BillDocType;
 import com.backend.finledger.purchases.entity.BillStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -39,6 +40,7 @@ public interface BillRepository extends JpaRepository<Bill, Long> {
     @Query("SELECT b FROM Bill b WHERE b.companyId = :companyId " +
            "AND (:vendorId IS NULL OR b.vendorId = :vendorId) " +
            "AND (:status IS NULL OR b.status = :status) " +
+           "AND (:docType IS NULL OR b.docType = :docType) " +
            "AND (:fromDate IS NULL OR b.billDate >= :fromDate) " +
            "AND (:toDate IS NULL OR b.billDate <= :toDate) " +
            "AND (:q IS NULL OR LOWER(b.billNo) LIKE LOWER(CONCAT('%', :q, '%')) " +
@@ -50,6 +52,7 @@ public interface BillRepository extends JpaRepository<Bill, Long> {
             @Param("companyId") Long companyId,
             @Param("vendorId") Long vendorId,
             @Param("status") BillStatus status,
+            @Param("docType") BillDocType docType,
             @Param("fromDate") LocalDate fromDate,
             @Param("toDate") LocalDate toDate,
             @Param("q") String q,

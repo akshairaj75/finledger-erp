@@ -8,6 +8,7 @@ import com.backend.finledger.purchases.dto.DebitNoteApplicationDto;
 import com.backend.finledger.purchases.dto.DebitNoteRefundDto;
 import com.backend.finledger.purchases.dto.RefundDebitNoteRequest;
 import com.backend.finledger.purchases.dto.ReturnableBillLineDto;
+import com.backend.finledger.purchases.entity.BillDocType;
 import com.backend.finledger.purchases.entity.BillStatus;
 import org.springframework.data.domain.Pageable;
 
@@ -26,6 +27,15 @@ public interface BillService {
     PageResponse<BillDto> getBills(
             Long vendorId,
             BillStatus status,
+            LocalDate from,
+            LocalDate to,
+            String q,
+            Pageable pageable);
+
+    PageResponse<BillDto> getBills(
+            Long vendorId,
+            BillStatus status,
+            BillDocType docType,
             LocalDate from,
             LocalDate to,
             String q,

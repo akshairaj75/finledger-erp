@@ -18,6 +18,8 @@ import com.backend.finledger.zatca.service.ZatcaInvoiceSubmissionService;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -75,7 +77,7 @@ public class InvoiceController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required = false) String q,
             @RequestParam(required = false) String search,
-            Pageable pageable) {
+            @PageableDefault(size = 20, sort = {"invoiceDate", "id"}, direction = Sort.Direction.DESC) Pageable pageable) {
         String effectiveQuery = (q != null && !q.isBlank()) ? q : search;
         return ResponseEntity.ok(invoiceService.getInvoices(customerId, status, docType, from, to, effectiveQuery, pageable));
     }

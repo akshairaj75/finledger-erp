@@ -9,10 +9,13 @@ import com.backend.finledger.purchases.dto.DebitNoteApplicationDto;
 import com.backend.finledger.purchases.dto.DebitNoteRefundDto;
 import com.backend.finledger.purchases.dto.RefundDebitNoteRequest;
 import com.backend.finledger.purchases.dto.ReturnableBillLineDto;
+import com.backend.finledger.purchases.entity.BillDocType;
 import com.backend.finledger.purchases.entity.BillStatus;
 import com.backend.finledger.purchases.service.BillService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -54,13 +57,14 @@ public class BillController {
     public ResponseEntity<PageResponse<BillDto>> getBills(
             @RequestParam(required = false) Long vendorId,
             @RequestParam(required = false) BillStatus status,
+            @RequestParam(required = false) BillDocType docType,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required = false) String q,
             @RequestParam(required = false) String search,
-            Pageable pageable) {
+            @PageableDefault(size = 20, sort = {"billDate", "id"}, direction = Sort.Direction.DESC) Pageable pageable) {
         String effectiveQuery = (q != null && !q.isBlank()) ? q : search;
-        return ResponseEntity.ok(billService.getBills(vendorId, status, from, to, effectiveQuery, pageable));
+        return ResponseEntity.ok(billService.getBills(vendorId, status, docType, from, to, effectiveQuery, pageable));
     }
 
     @PostMapping("/{id}/approve")

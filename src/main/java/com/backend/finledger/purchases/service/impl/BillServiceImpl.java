@@ -283,9 +283,23 @@ public class BillServiceImpl implements BillService {
             LocalDate to,
             String q,
             Pageable pageable) {
+        return getBills(vendorId, status, null, from, to, q, pageable);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize("hasAuthority('BILL_VIEW')")
+    public PageResponse<BillDto> getBills(
+            Long vendorId,
+            BillStatus status,
+            BillDocType docType,
+            LocalDate from,
+            LocalDate to,
+            String q,
+            Pageable pageable) {
         Long companyId = CurrentUser.getCompanyId();
         String searchTerm = (q != null && !q.isBlank()) ? q.trim() : null;
-        Page<Bill> page = billRepository.searchBills(companyId, vendorId, status, from, to, searchTerm, pageable);
+        Page<Bill> page = billRepository.searchBills(companyId, vendorId, status, docType, from, to, searchTerm, pageable);
 
         return PageResponse.from(page.map(b -> {
             Vendor vendor = vendorRepository.findByCompanyIdAndId(companyId, b.getVendorId()).orElse(null);
