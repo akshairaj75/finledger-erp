@@ -12,7 +12,7 @@ public record CustomerRequest(
         String code,
 
         @NotBlank(message = "Customer name is required")
-        @Size(max = 20, message = "Name cannot exceed 200 characters")
+        @Size(max = 40, message = "Name cannot exceed 40 characters")
         String name,
 
         String trn,
